@@ -128,10 +128,10 @@
   overflow-x: auto;
   border-radius: 0.5rem;
   padding: 0.9rem 1.1rem;
-  /* x-small, the same 11px / 17px the Monaco editors use (lib/islands/editor/houseLook.ts) — a
+  /* small, the same 13px / 20px the Monaco editors use (lib/islands/editor/houseLook.ts) — a
      fixed px rather than rem/em so the reader's text-size preference resizes prose, not code. */
-  font-size: 11px;
-  line-height: 17px;
+  font-size: 13px;
+  line-height: 20px;
 }
 .synapse-prose pre code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

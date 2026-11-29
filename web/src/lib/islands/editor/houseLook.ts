@@ -4,13 +4,13 @@
 // sizes its editor box from these before Monaco's lazy chunk has loaded, and importing them from
 // monaco.ts would pull the whole editor into the page bundle.
 //
-// The CSS halves carry the same two numbers as literals (`font-size: 11px; line-height: 17px`) —
+// The CSS halves carry the same two numbers as literals (`font-size: 13px; line-height: 20px`) —
 // change them together, or the shiki placeholder and the mounted editor stop lining up.
 
-/** x-small: denser code, so a whole function fits in the card without scrolling. */
-export const HOUSE_FONT_SIZE = 11;
+/** small: the CSS `small` keyword (13px) — legible code in every lesson card and editor. */
+export const HOUSE_FONT_SIZE = 13;
 /** Line height for HOUSE_FONT_SIZE — the same 1.55 ratio `lineHeightFor` uses for any size. */
-export const HOUSE_LINE_HEIGHT = 17;
+export const HOUSE_LINE_HEIGHT = 20;
 
 /** An editor box tall enough for `source`, with a floor and a ceiling (the padding is Monaco's). */
 export function editorHeightPx(source: string): number {
