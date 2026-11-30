@@ -165,9 +165,9 @@ fi
 # "2/2". Exactly one shard of a sharded run may answer yes — none, and the budget and the
 # server-drawn shape go unchecked while every job is green; two, and both pay for it.
 #
-# The LAST shard owns them. Playwright hands the leftover tests of an uneven split to the FIRST
-# shards (`filterForShard`), so the last one carries the fewest and has the most room. Comparing
-# index to total, rather than naming a number, keeps the answer right when the shard count moves.
+# The LAST shard owns them, and CI's PWTEST_SHARD_WEIGHTS (ci.yml, e2e job) sizes the split with
+# their ~25 s counted on that shard. Comparing index to total, rather than naming a number,
+# keeps the answer right when the shard count moves.
 owns_suite_extras() {
   if [[ -z "${E2E_SHARD:-}" ]]; then
     return 0

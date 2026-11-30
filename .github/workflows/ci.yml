@@ -378,6 +378,15 @@ jobs:
   # machines. `dev-tools/e2e` reads E2E_SHARD and runs the page budget and the server-drawn
   # second pass in exactly one shard. `fail-fast: false` keeps a red shard from cancelling the
   # other, so one run reports every failure.
+  #
+  # Playwright splits by TEST COUNT (non-skipped tests only) and never splits a file, but the
+  # time per test varies tenfold: header.spec takes 45 s for 7 tests, private-book 0.6 s for 8.
+  # An even 1:1 split ran 154 s of tests on shard 1 against 52 s on shard 2.
+  # PWTEST_SHARD_WEIGHTS moves the boundary so problem.spec (29 s) lands on shard 2. That
+  # gives about 125 s against 105 s, with the budget and the second pass counted on shard 2.
+  # 5:6 through 3:4 all give this split; 3:4 sits mid-window so a few new tests do not move
+  # it. The list must hold one weight per shard, or Playwright refuses to start; change it
+  # with `shard:` below. Re-measure from the job logs when a heavy spec lands.
   e2e:
     name: e2e (${{ matrix.shard }}/${{ strategy.job-total }})
     timeout-minutes: 30
@@ -407,6 +416,7 @@ jobs:
       E2E_BASE_URL: http://localhost:8280
       VIZ_WASM_RELEASE: "1"
       E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      PWTEST_SHARD_WEIGHTS: "3:4"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
