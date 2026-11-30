@@ -3,6 +3,10 @@
 # compression) fronting the Node sidecar via SYNAPSE_ASTRO_URL — the same two processes the
 # production image runs. The per-page budget gate runs after the specs, on the same stack.
 #
+# E2E_SHARD=i/n runs one Playwright shard of the main pass (CI runs two, each on its own
+# runner). The budget and the server-drawn second pass are suite-wide, not per-test, so exactly
+# one shard runs them — `owns_suite_extras` below decides which. Unset, everything runs here.
+#
 # Needs the backing services from this repo's compose:
 #   docker compose up -d db
 set -euo pipefail
@@ -156,14 +160,33 @@ if [[ -n "$SIDECAR_PID" ]]; then
   }
 fi
 
+# Succeeds when THIS run owns the suite-wide extras: the page budget and the second pass below.
+# E2E_SHARD is unset (a local run, or CI without sharding) or "<index>/<total>", 1-based, e.g.
+# "2/2". Exactly one shard of a sharded run may answer yes — none, and the budget and the
+# server-drawn shape go unchecked while every job is green; two, and both pay for it.
+#
+# The LAST shard owns them. Playwright hands the leftover tests of an uneven split to the FIRST
+# shards (`filterForShard`), so the last one carries the fewest and has the most room. Comparing
+# index to total, rather than naming a number, keeps the answer right when the shard count moves.
+owns_suite_extras() {
+  if [[ -z "${E2E_SHARD:-}" ]]; then
+    return 0
+  fi
+  [[ "${E2E_SHARD%%/*}" == "${E2E_SHARD##*/}" ]]
+}
+
 cd e2e
 [[ -d node_modules ]] || npm ci
+
+if [[ -n "${E2E_SHARD:-}" ]]; then
+  echo "→ playwright shard $E2E_SHARD"
+fi
 
 # Not `exec`: on failure we want to describe what the server was actually serving, and after
 # `exec` the EXIT trap has already killed it. A CI-only boot failure otherwise shows up as
 # "element(s) not found" with nothing to explain why.
 set +e
-npx playwright test "$@"
+npx playwright test ${E2E_SHARD:+--shard="$E2E_SHARD"} "$@"
 PW_STATUS=$?
 set -e
 cd ..
@@ -185,15 +208,20 @@ fi
 # ── the per-page budget — while the stack is still up ──
 # Measured with pre-rendering OFF, so the recorded numbers are the most a reader can be asked to
 # pay: an un-drawn fence falls back here, and the fallback ships the engine.
-dev-tools/check-page-budget.sh "http://localhost:$SYNAPSE_PORT"
+if owns_suite_extras; then
+  dev-tools/check-page-budget.sh "http://localhost:$SYNAPSE_PORT"
+else
+  echo "→ the page budget and the second pass run in another shard"
+fi
 
 # ── the d2 pre-render pass — the shape the cluster serves ─────────────────────
 # The main pass above ran the fallback, so without this the path the cluster actually serves
 # would never be exercised at all. Only its own spec re-runs, against a sidecar restarted
 # with the switch on; the same file asserts the fallback shape in the main pass above, so both
 # modes are covered and neither can silently become the other.
-# Skipped when the caller filtered the suite — `dev-tools/e2e frames` means "just that one".
-if [[ $# -eq 0 ]]; then
+# Skipped when the caller filtered the suite — `dev-tools/e2e frames` means "just that one" —
+# and in every shard but the one that owns the extras.
+if [[ $# -eq 0 ]] && owns_suite_extras; then
   echo
   echo "→ re-running the d2 and listen specs with the renderer and a speech engine UP"
   kill "$SIDECAR_PID" 2>/dev/null || true

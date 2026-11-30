@@ -5,9 +5,18 @@
 # (start.sh): the axum server fronting the Astro SSR sidecar; either death
 # kills the container. The per-page JS budget gates in CI's e2e job, which has
 # the live stack this build stage does not.
+#
+# LAYER ORDER IS THE BUILD TIME. CI caches layers in ghcr (`:buildcache`), and a layer is reused
+# only while everything above it is unchanged. So the build climbs from what changes least to what
+# changes most: toolchain → third-party crates (cargo-chef) → npm packages → our own source. A
+# commit that touches only our code rebuilds only our crates; a fresh `COPY . .` above the cargo
+# build would rebuild all ~400 dependencies on every commit.
 # ──────────────────────────────────────────────────────────────────────────────
 
-FROM rust:1-bookworm AS builder
+# The EXACT version `rust-toolchain.toml` pins, and they move together. A floating `rust:1` both
+# re-downloads the pinned toolchain inside every build and changes digest upstream, which
+# invalidates every cached layer below it.
+FROM rust:1.97.0-bookworm AS tools
 
 # Node 22 for the Astro build (matches the dev toolchain).
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
@@ -23,17 +32,38 @@ RUN arch="$(uname -m)" \
        | tar -xz -C /usr/local --strip-components=1 \
     && wasm-opt --version
 
-RUN rustup target add wasm32-unknown-unknown
-# Pinned to Cargo.lock's wasm-bindgen (build-viz-wasm.sh refuses a mismatch).
-RUN cargo install wasm-bindgen-cli --version 0.2.126 --locked
-
-# The shipped version: the footer names the build the reader is actually running.
-# `.dockerignore` excludes `.git`, so the arg is the only path that works here, and the
-# default makes an un-argued build say so rather than lie.
-ARG SYNAPSE_VERSION=unknown
-ENV SYNAPSE_VERSION=$SYNAPSE_VERSION
-
 WORKDIR /build
+# The toolchain file installs its own targets (wasm32) and components, so the toolchain inside
+# the image is the one CI and a local build use.
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install
+# wasm-bindgen is pinned to Cargo.lock's version (build-viz-wasm.sh refuses a mismatch).
+RUN cargo install --locked wasm-bindgen-cli --version 0.2.126 \
+    && cargo install --locked cargo-chef --version 0.1.78
+
+# ── planner: the dependency graph alone ───────────────────────────────────────
+# `recipe.json` holds the manifests and lockfile with our own source stripped out. It is the same
+# file for every commit that adds no dependency, so the cook layers below stay cached.
+FROM tools AS planner
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+# ── builder ───────────────────────────────────────────────────────────────────
+FROM tools AS builder
+
+# Third-party crates only, with EXACTLY the flags of the real builds below — any difference (the
+# wasm `--cfg erase_components`, the profile, the target) gives a different fingerprint and cargo
+# rebuilds every dependency anyway.
+COPY --from=planner /build/recipe.json recipe.json
+RUN cargo chef cook --release -p synapse-server --recipe-path recipe.json
+RUN RUSTFLAGS="--cfg erase_components" cargo chef cook \
+    --profile wasm-release --target wasm32-unknown-unknown -p viz-wasm --recipe-path recipe.json
+
+# npm packages, keyed on the lockfile alone. `.dockerignore` excludes `**/node_modules`, so the
+# `COPY . .` below does not disturb what this installs.
+COPY web/package.json web/package-lock.json web/
+RUN cd web && npm ci --no-audit --no-fund
+
 COPY . .
 
 RUN cargo build --release -p synapse-server
@@ -43,14 +73,21 @@ RUN cargo build --release -p synapse-server
 # are already installed above.
 RUN bash dev-tools/build-viz-wasm.sh release
 
-# `npm ci` (full — the astro build needs its devDeps), the SSR + client build, then
+# The shipped version: the footer names the build the reader is actually running.
+# `.dockerignore` excludes `.git`, so the arg is the only path that works here, and the
+# default makes an un-argued build say so rather than lie. It sits this LOW on purpose: its value
+# is the commit SHA, so every layer below it rebuilds on every build.
+ARG SYNAPSE_VERSION=unknown
+ENV SYNAPSE_VERSION=$SYNAPSE_VERSION
+
+# The SSR + client build over the full `npm ci` above (the astro build needs its devDeps), then
 # prune to a PROD node_modules IN PLACE. The @astrojs/node standalone server is NOT
 # self-contained: its bundle externalises framework deps (preact, unified, shiki, …)
 # as bare specifiers that only resolve against node_modules — VERIFIED empirically
 # (entry.mjs crashes ERR_MODULE_NOT_FOUND without it). We prune-and-copy rather than
 # re-`npm ci` in the runtime so that stage stays offline and the lockfile install is
 # the single source of truth.
-RUN cd web && npm ci --no-audit --no-fund && npm run build && npm prune --omit=dev
+RUN cd web && npm run build && npm prune --omit=dev
 
 # Drop the three heaviest deps (~238 MB) from the PROD node_modules that ships: monaco-editor,
 # mermaid and @terrastruct/d2 are browser-only lazy islands — already bundled into dist/client's

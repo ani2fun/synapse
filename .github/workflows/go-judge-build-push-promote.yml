@@ -61,7 +61,6 @@ jobs:
       # Self-contained apt-install image — narrow the context so the whole repo
       # isn't shipped to buildx for a toolchain build.
       context: runner/go-judge
-      buildx_cache_scope: synapse-go-judge
       infra_kustomization_file: deploy/apps/synapse-go-judge/overlays/prod/kustomization.yaml
       commit_message: "chore(synapse-go-judge): promote image to"
     secrets: inherit

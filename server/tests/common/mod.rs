@@ -62,8 +62,13 @@ pub fn deps(content_root: &Path) -> AppDeps {
 
 /// A pool that will never connect (port 9 = discard) — store-backed routes answer honestly
 /// (503 / empty) without a database.
+///
+/// The short `acquire_timeout` is load-bearing for CI time: sqlx retries a refused connect until
+/// the timeout, and its 30 s default made every store-touching test wait exactly 30 s for an
+/// answer that is already certain.
 fn lazy_pool() -> sqlx::PgPool {
     sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(500))
         .connect_lazy("postgres://nobody:nowhere@127.0.0.1:9/none")
         .unwrap_or_else(|e| unreachable!("lazy pools do not connect: {e}"))
 }
