@@ -10,6 +10,7 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -156,10 +157,19 @@ async fn an_edited_lesson_is_searchable_by_its_new_words() {
     let (_, _, json) = search(app.clone(), "q=quorums").await;
     assert_eq!(json["results"], serde_json::json!([]), "not written yet");
 
+    let lesson = tmp.path().join("01-learn/02-dsa/01-intro.md");
     write(
-        &tmp.path().join("01-learn/02-dsa/01-intro.md"),
+        &lesson,
         "---\ntitle: Intro\n---\n\nNow the prose discusses quorums instead.\n",
     );
+    // The dev watermark is `<newest mtime ms>:<file count>`, and a rewrite inside the seed's
+    // millisecond moves neither: push the mtime forward so the edit is visible (no sleeps).
+    fs::File::options()
+        .write(true)
+        .open(&lesson)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(5))
+        .unwrap();
 
     let (_, _, json) = search(app, "q=quorums").await;
     assert_eq!(
