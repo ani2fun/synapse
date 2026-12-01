@@ -65,6 +65,13 @@ describe("browseRowsHtml", () => {
     expect(html.match(/aria-current/g)).toHaveLength(1);
   });
 
+  it("letsOnlyTheCurrentBookFlipBackToTheBookView", () => {
+    const html = browseRowsHtml([book("a", "A"), book("b", "B")], "b");
+    expect(html).toContain('aria-current="page" data-sidebar-view="book"');
+    expect(html.match(/data-sidebar-view/g)).toHaveLength(1);
+    expect(browseRowsHtml([book("a", "A")], null)).not.toContain("data-sidebar-view");
+  });
+
   it("rendersABookWithNoLessonsAsADimmedSpan", () => {
     const html = browseRowsHtml([book("a", "A", { empty: true })], null);
     expect(html).toContain('<span class="reader-sidebar__book reader-sidebar__book--empty">');

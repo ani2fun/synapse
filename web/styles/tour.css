@@ -1,9 +1,11 @@
 /* ─────────────────────────────────────────────────────────────────────────────
-   THE GUIDED TOUR (step 32; oracle: tour.css) — the carousel stage, footer
-   chrome, and the four slide mockups (library cards · code · reader · viz).
+   THE GUIDED TOUR — the dashboard's carousel: the stage, footer chrome, and the
+   four slide mockups (library cards · code · reader · viz).
    ───────────────────────────────────────────────────────────────────────────── */
 
-.syn-tour { width: 100%; }
+/* A size container: the tour sits in whatever column holds it, so it stacks, scales its type and
+   drops its footer label on ITS width, not the viewport's. */
+.syn-tour { width: 100%; container-type: inline-size; }
 .syn-tour__stage { display: flex; min-height: 470px; padding: 36px 40px 26px;
                    border: 1px solid hsl(var(--border)); border-radius: 22px;
                    background: hsl(var(--card) / 0.5); overflow: hidden; }
@@ -13,9 +15,9 @@
                      text-transform: uppercase; letter-spacing: 0.18em;
                      color: hsl(var(--primary)); margin-bottom: 14px; }
 .syn-tour__title { font-family: var(--font-serif, Georgia, serif); font-style: italic;
-                   font-size: clamp(34px, 4.4vw, 52px); line-height: 1.02;
+                   font-size: clamp(32px, 5cqi, 52px); line-height: 1.02;
                    margin: 0 0 16px; color: hsl(var(--foreground)); }
-.syn-tour__desc { max-width: 46ch; font-size: clamp(14.5px, 1.2vw, 16.5px);
+.syn-tour__desc { max-width: 46ch; font-size: clamp(14.5px, 1.6cqi, 16.5px);
                   color: hsl(var(--muted-foreground)); margin: 0 0 22px; }
 .syn-tour__bullets { display: flex; flex-direction: column; gap: 14px; margin: 0;
                      padding: 0; list-style: none; }
@@ -128,13 +130,13 @@
 .tour-viz { width: 100%; max-width: 460px; }
 .tour-viz .viz-widget-host { margin: 0; }
 
-/* ── responsive ── */
-@media (max-width: 900px) {
+/* ── responsive (container queries against `.syn-tour`) ── */
+@container (max-width: 820px) {
     .syn-tour__slide { grid-template-columns: 1fr; gap: 28px; }
     .syn-tour__stage { min-height: 0; padding: 24px 20px 18px; }
     .syn-tour__right { justify-content: flex-start; }
     .tour-lib, .tour-code, .tour-reader, .tour-viz { max-width: none; }
 }
-@media (max-width: 520px) {
+@container (max-width: 480px) {
     .syn-tour__label { display: none; }
 }

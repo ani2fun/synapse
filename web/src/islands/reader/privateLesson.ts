@@ -90,11 +90,10 @@ function renderSidebar(aside: HTMLElement, book: Book, index: SynapseIndex, curr
     `<ul class="reader-sidebar__tree">${tree(book.entries, [...book.categoryPath, book.slug], current)}</ul>` +
     `</div>` +
     `<div class="reader-sidebar__browse">` +
-    `<div class="reader-sidebar__toprow"><button class="reader-sidebar__home" type="button" data-sidebar-view="book">` +
-    `${HOME_ICON}<span>Your Dashboard</span></button></div>` +
+    `<div class="reader-sidebar__toprow"><a class="reader-sidebar__home" href="/">` +
+    `${HOME_ICON}<span>Your Dashboard</span></a></div>` +
     `<div class="reader-sidebar__eyebrow">All courses</div>` +
     `<ul class="reader-sidebar__browse-list">${browseRowsHtml(publicBooks, book.slug)}</ul>` +
-    `<a class="reader-sidebar__browse-all" href="/">Browse the full library →</a>` +
     `</div></div>`;
   mountPrivateShelf(index, aside);
 }

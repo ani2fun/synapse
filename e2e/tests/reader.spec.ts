@@ -174,7 +174,7 @@ test("marking a lesson read is remembered across a reload", async ({ page, reque
   // And the resume card is the payoff — a second visit differs from a first.
   await page.goto("/");
   await expect(page.locator(".lib-continue")).toBeVisible();
-  await expect(page.locator(".lib-card__progress").first()).toBeVisible();
+  await expect(page.locator(".lib-row__progress").first()).toBeVisible();
 });
 
 /** The half that could not exist before: a mis-tap is undoable without clearing every ✓. */

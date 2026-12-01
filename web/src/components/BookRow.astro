@@ -1,0 +1,17 @@
+---
+// One row of the dashboard's book table. The markup is `lib/catalog/bookRow.ts`, the same template
+// islands/library.ts renders a private book with, so a server-rendered row and a client-built one
+// cannot differ. `data-book-slug` is how the island finds the row again to add a progress chip.
+import { bookRowHtml } from "../lib/catalog/bookRow";
+import type { components } from "../lib/api/schema.gen";
+
+type Book = components["schemas"]["BookDto"];
+
+interface Props {
+  book: Book;
+}
+
+const { book } = Astro.props;
+---
+
+<Fragment set:html={bookRowHtml(book)} />

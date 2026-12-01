@@ -1,13 +1,15 @@
 /* ─────────────────────────────────────────────────────────────────────────────
-   THE LIBRARY LANDING (step 32; oracle: library.css, live classes only) —
-   hero pill + CTAs, the section title, the book grid, category bands, cards.
+   THE DASHBOARD — the main column of `/`, beside the reader sidebar: the tour
+   pill, the section head with its book search box, the book grid, category
+   bands and cards.
    ───────────────────────────────────────────────────────────────────────────── */
 
-.library { max-width: 1120px; margin: 0 auto; padding: 8px 0 80px; }
-.library__body { display: flex; flex-direction: column; gap: 56px; }
+/* The column is capped and centred so a wide screen does not stretch the cards into a strip. */
+.dashboard { max-width: 1120px; margin-inline: auto; }
+.library__body { display: flex; flex-direction: column; gap: 20px; }
 
 .lib-hero { display: flex; flex-direction: column; align-items: flex-start;
-            margin-bottom: 56px; }
+            margin-bottom: 40px; }
 .lib-hero__pill { display: inline-flex; align-items: center; gap: 8px;
                   border: 1px solid hsl(var(--border)); border-radius: 999px;
                   padding: 6px 14px; margin-bottom: 18px;
@@ -16,82 +18,150 @@
 .lib-hero__dot { width: 7px; height: 7px; border-radius: 50%;
                  background: hsl(var(--primary));
                  box-shadow: 0 0 0 4px hsl(var(--primary) / 0.16); }
-.lib-hero__ctas { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
-.lib-hero__cta { display: inline-flex; align-items: center; gap: 8px; height: 46px;
-                 padding: 0 20px; border-radius: 12px; font-size: 14.5px;
-                 font-weight: 600; cursor: pointer; text-decoration: none;
-                 border: 1px solid transparent; }
-.lib-hero__cta--primary { background: hsl(var(--primary));
-                          color: hsl(var(--primary-foreground)); }
-.lib-hero__cta--primary:hover { filter: brightness(1.06); }
-.lib-hero__cta--ghost { border-color: hsl(var(--border)); color: hsl(var(--foreground)); }
-.lib-hero__cta--ghost:hover { border-color: hsl(var(--primary)); color: hsl(var(--primary)); }
-.lib-hero__cta svg { width: 18px; height: 18px; }
+
+/* The section head: the title left, the search box right; they stack when the column is narrow. */
+/* Three columns, the outer two equal, so the search box sits on the middle of the column rather
+   than the middle of whatever the heading leaves over. */
+.lib-section__head { display: grid; grid-template-columns: 1fr minmax(0, 26rem) 1fr;
+                     align-items: center; gap: 12px 20px; }
+.lib-section__head .lib-section__title { margin: 0; }
+
+/* The search box — the sidebar search's shape (same border, tint and focus ring), at the
+   header control's height so it sits level with the rest of the site's inputs. */
+.lib-search { display: flex; align-items: center; gap: 8px; min-width: 0;
+              height: var(--header-control-h, 36px); padding: 0 12px;
+              border: 1px solid hsl(var(--border)); border-radius: var(--radius-md);
+              background: hsl(var(--secondary) / 0.3); color: hsl(var(--muted-foreground));
+              cursor: text; transition: border-color var(--dur-base) var(--ease-out); }
+.lib-search:hover { border-color: hsl(var(--primary) / 0.4); }
+.lib-search:focus-within { border-color: hsl(var(--primary) / 0.6); }
+.lib-search__ic { width: 15px; height: 15px; flex: none; }
+.lib-search__input { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0;
+                     outline: none; font: inherit; font-size: 13.5px;
+                     color: hsl(var(--foreground)); }
+.lib-search__input::placeholder { color: hsl(var(--muted-foreground)); }
+@media (max-width: 640px) { .lib-section__head { grid-template-columns: 1fr; } }
+
+/* The search hides rows, bands and the column labels with the `hidden` attribute, and each sets
+   its own `display`, which outranks the browser's `[hidden] { display: none }` — so the attribute
+   alone hides nothing. */
+.lib-row[hidden], .lib-group[hidden], .lib-empty[hidden], .lib-table__head[hidden] { display: none; }
+
+.lib-empty { margin: 0; padding: 28px 16px; text-align: center;
+             border: 1px dashed var(--border-default); border-radius: var(--radius-lg);
+             font-size: 14px; color: var(--text-muted); }
 
 .lib-section__title { font-family: var(--font-mono); font-size: 11px; font-weight: 600;
                       text-transform: uppercase; letter-spacing: 0.16em;
                       color: hsl(var(--muted-foreground)); margin: 0 0 16px; }
 
-.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-            gap: 16px; }
-.lib-group { grid-column: 1 / -1; border-top: 1px solid hsl(var(--border));
-             padding-top: 18px; display: flex; flex-direction: column; gap: 14px; }
-.lib-group__title { font-family: var(--font-mono); font-size: 11px;
-                    text-transform: uppercase; letter-spacing: 0.14em;
-                    color: hsl(var(--muted-foreground)); }
-
-.lib-card { display: flex; flex-direction: column; gap: 10px; padding: 18px;
-            border: 1px solid var(--border-default); border-radius: var(--radius-lg);
-            background: var(--bg-surface); color: inherit; text-decoration: none;
-            transition: border-color var(--dur-base) var(--ease-out),
-                        transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
-a.lib-card:hover { border-color: var(--border-interactive); transform: translateY(-2px);
-                   box-shadow: var(--shadow-md); }
-a.lib-card:hover .lib-card__title { color: var(--brand); }
-a.lib-card:hover .lib-card__cta-ic { transform: translateX(3px); }
-.lib-card--empty { opacity: 0.65; }
-.lib-card__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.lib-card__tile { flex: 0 0 auto; width: 38px; height: 38px; border-radius: var(--radius-md);
-                  display: inline-flex; align-items: center; justify-content: center;
-                  color: var(--brand); background: var(--brand-soft);
-                  border: 1px solid var(--border-interactive); }
-.lib-card__tile svg { width: 20px; height: 20px; }
-.lib-card__badge { font-family: var(--font-mono); font-size: 10px; text-transform: uppercase;
-                   letter-spacing: 0.08em; border: 1px solid var(--border-default);
-                   border-radius: var(--radius-pill); padding: 3px 9px; color: var(--text-muted);
-                   white-space: nowrap; }
-.lib-card__title { font-family: var(--font-head); font-size: 18px; font-weight: 600;
-                   letter-spacing: -0.01em; line-height: 1.2; color: var(--text-primary);
-                   margin-top: 2px; transition: color var(--dur-fast); }
-.lib-card__desc { flex: 1 1 auto; margin: 0; font-size: 13.5px; line-height: 1.5;
-                  color: var(--text-secondary); }
-.lib-card__meta { display: flex; align-items: center; gap: 6px;
-                  font-family: var(--font-mono); font-size: 10.5px;
-                  text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); }
-.lib-card__meta-ic { width: 14px; height: 14px; flex: none; }
-.lib-card__footer { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
-.lib-card__cta { margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
-                 font-size: 13px; font-weight: 600; color: var(--brand); }
-.lib-card__cta-ic { transition: transform var(--dur-fast); }
-/* the injected progress (started books): a slim bar + pct, left of the CTA */
-.lib-card__progress { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; }
-.lib-card__progress-bar { flex: 1 1 auto; height: 5px; border-radius: var(--radius-pill);
-                          background: hsl(var(--muted)); overflow: hidden; }
-.lib-card__progress-fill { height: 100%; width: var(--pct, 0%); border-radius: inherit;
-                           background: var(--brand); }
-.lib-card__progress-pct { flex: 0 0 auto; font-family: var(--font-mono); font-size: 11px;
-                          color: var(--text-secondary); }
-.lib-card__progress--all .lib-card__progress-fill { background: var(--success); }
-.lib-card__progress--all .lib-card__progress-pct { color: var(--success); }
+.lib-sr { position: absolute; width: 1px; height: 1px; overflow: hidden;
+          clip-path: inset(50%); white-space: nowrap; }
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   THE SITE FOOTER (step 46) — landing page only. Lesson pages own their vertical
+   THE BOOK TABLE — one row per book, like a sheet: # · title · blurb · chapters ·
+   lessons · lock. Every row, the column labels and every band share ONE column
+   template, so the columns line up down the whole page without a <table> (a
+   table row cannot be a link, and the whole row is one).
+   ───────────────────────────────────────────────────────────────────────────── */
+.lib-section { --lib-cols: 1.75rem minmax(10rem, 2fr) minmax(0, 1.5fr) 5.5rem 5.5rem 2.25rem; }
+.lib-table__head, .lib-row { display: grid; grid-template-columns: var(--lib-cols);
+                             align-items: center; gap: 16px; padding: 0 14px; }
+.lib-table__head { font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+                   text-transform: uppercase; letter-spacing: 0.12em;
+                   color: hsl(var(--muted-foreground)); padding-bottom: 8px;
+                   border-bottom: 1px solid var(--border-default); }
+.lib-table__index { text-align: right; }
+
+/* A sortable column's label is a button. The arrow slot (12px + the 2px gap) is reserved whether
+   or not the column is sorted, so a label never shifts when its arrow appears — and the count and
+   lock cells pad their right edge by the same 14px, so a number sits under its label, not its arrow. */
+.lib-sort { appearance: none; background: none; border: 0; padding: 2px 0; margin: 0;
+            font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit;
+            display: inline-flex; align-items: center; gap: 2px; cursor: pointer;
+            justify-self: start; border-radius: var(--radius-sm);
+            transition: color var(--dur-fast) var(--ease-out); }
+.lib-sort::after { content: ""; display: inline-block; width: 12px; text-align: center; }
+.lib-sort[data-dir="asc"]::after { content: "↑"; }
+.lib-sort[data-dir="desc"]::after { content: "↓"; }
+.lib-sort:hover, .lib-sort[data-dir] { color: var(--text-primary); }
+.lib-sort[data-dir] { color: var(--brand); }
+.lib-sort:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.lib-sort--num { justify-self: end; }
+.lib-sort--lock { justify-self: center; }
+
+/* The # column counts the rows on screen: a row the search hides generates no box, so it takes
+   no number, and a sort renumbers by moving the rows themselves. */
+.lib-table { display: flex; flex-direction: column; counter-reset: lib-row; }
+.lib-group { display: flex; flex-direction: column; padding-top: 18px; }
+/* An untitled group (the reader's private books) sits flush under the column labels. */
+.lib-group:not(:has(> .lib-group__title)) { padding-top: 0; }
+.lib-group__title { font-family: var(--font-mono); font-size: 11px;
+                    text-transform: uppercase; letter-spacing: 0.14em;
+                    color: hsl(var(--muted-foreground)); padding: 0 14px 6px; }
+.lib-rows { display: flex; flex-direction: column; }
+
+.lib-row { counter-increment: lib-row; min-height: 44px; border-bottom: 1px solid hsl(var(--border));
+           color: inherit; text-decoration: none; font-size: 14px;
+           transition: background var(--dur-fast) var(--ease-out); }
+a.lib-row:hover, a.lib-row:focus-visible { background: var(--brand-soft); }
+a.lib-row:hover .lib-row__name, a.lib-row:focus-visible .lib-row__name { color: var(--brand); }
+a.lib-row:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.lib-row--empty { opacity: 0.65; }
+
+.lib-row__title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.lib-row__name { font-family: var(--font-head); font-weight: 600; color: var(--text-primary);
+                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                 transition: color var(--dur-fast); }
+.lib-row__index::before { content: counter(lib-row); }
+.lib-row__index, .lib-table__index { text-align: right; font-family: var(--font-mono); font-size: 11.5px;
+                                     font-variant-numeric: tabular-nums; color: hsl(var(--muted-foreground)); }
+.lib-row__num { text-align: right; padding-right: 14px; font-family: var(--font-mono); font-size: 12.5px;
+                font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.lib-row__lock { display: inline-flex; justify-content: center; padding-right: 14px;
+                 color: var(--text-secondary); }
+
+/* The blurb is a few words on one line; the whole description is a tooltip under it, shown on
+   hover or when the row has keyboard focus. The cell is NOT the clipping box — the blurb is —
+   so the tooltip can overhang the row. */
+.lib-row__about { position: relative; min-width: 0; }
+.lib-row__blurb { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                  color: var(--text-secondary); }
+.lib-row__tip { position: absolute; left: 0; top: calc(100% + 8px); z-index: 20;
+                width: max-content; max-width: min(30rem, 70vw); padding: 10px 12px;
+                border: 1px solid var(--border-default); border-radius: var(--radius-md);
+                background: var(--bg-surface); box-shadow: var(--shadow-md);
+                font-size: 13px; line-height: 1.5; color: var(--text-secondary);
+                white-space: normal; opacity: 0; visibility: hidden; pointer-events: none;
+                transition: opacity var(--dur-fast) var(--ease-out); }
+.lib-row:hover .lib-row__tip, .lib-row:focus-visible .lib-row__tip { opacity: 1; visibility: visible; }
+
+/* the injected progress (started books): a slim bar + pct after the title */
+.lib-row__progress { flex: none; display: flex; align-items: center; gap: 6px; }
+.lib-row__progress-bar { width: 40px; height: 4px; border-radius: var(--radius-pill);
+                         background: hsl(var(--muted)); overflow: hidden; }
+.lib-row__progress-fill { height: 100%; width: var(--pct, 0%); border-radius: inherit;
+                          background: var(--brand); }
+.lib-row__progress-pct { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); }
+.lib-row__progress--all .lib-row__progress-fill { background: var(--success); }
+.lib-row__progress--all .lib-row__progress-pct { color: var(--success); }
+
+/* A phone has no hover and no room for a sentence: the blurb column goes, and the tooltip with it. */
+@media (max-width: 640px) {
+  .lib-section { --lib-cols: 1.25rem minmax(0, 1fr) 4.25rem 4rem 2rem; }
+  .lib-table__head > :nth-child(3), .lib-row__about { display: none; }
+  .lib-table__head, .lib-row { gap: 10px; padding: 0 8px; }
+  .lib-group__title { padding-inline: 8px; }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   THE SITE FOOTER — the dashboard only. Lesson pages own their vertical
    rhythm (reader chrome, pager cards) and problem pages are a fixed-height two-pane
    layout with no page scroll, so a footer there would be unreachable or in the way.
 
    The version tag on the right is the point of it: the commit the reader is actually
    running, so a bug report can name a build. Mono at 11px — the same register the
-   site already uses for metadata (lib-card__meta, the crumb rows, the eyebrows).
+   site already uses for metadata (the book table's counts, the crumb rows, the eyebrows).
    ───────────────────────────────────────────────────────────────────────────── */
 /* The band is full-bleed — the footer renders at BODY level, a sibling of .shell-main, so
    its hairline and tint span the viewport. `__inner` is what re-creates the shell's column
@@ -99,7 +169,7 @@ a.lib-card:hover .lib-card__cta-ic { transform: translateX(3px); }
    the build tag land on the same left and right edges as the content above them: without it
    they sat flush against the viewport, the tag touching the right edge. */
 /* The tint is what separates the footer from the page, so the margin is only a floor for a
-   page that ends flush — the landing's own 80px tail already does the spacing work. */
+   page that ends flush — the reader column's own bottom padding already does the spacing work. */
 .site-footer { margin-top: 1.5rem; border-top: 1px solid var(--border-default);
                background: hsl(var(--secondary) / 0.5);
                padding: 1.75rem 0 2.25rem; }
@@ -122,7 +192,7 @@ a.lib-card:hover .lib-card__cta-ic { transform: translateX(3px); }
 
 /* The build tag. A bordered pill rather than bare text: it reads as a value you can
    copy into an issue, and the border keeps it from looking like a stray word. Same
-   metrics as .lib-card__badge — one badge shape across the site. */
+   metrics as the site's other mono pills. */
 .site-footer__version { display: inline-flex; align-items: center; gap: 6px; flex: none;
                         padding: 4px 10px; border: 1px solid var(--border-default);
                         border-radius: var(--radius-pill); background: var(--bg-page);

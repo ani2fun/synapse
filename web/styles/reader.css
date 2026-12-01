@@ -282,8 +282,9 @@ body:has(.reader-sticky[data-on="true"]) .reader-expand { top: 120px; }
                          padding: 2rem 1.25rem 3rem; }
 .reader-sidebar__toprow { display: flex; align-items: center; justify-content: space-between;
                           padding: 2px 0 6px; }
-/* "Back to Main" — the sidebar's route back to the library (the design's two-mode `.syn-back`,
-   mapped to a plain link in the MPA). SSR, so it rides into the mobile drawer clone too. */
+/* The toprow links: "Back to Main" flips to the browse face, "Your Dashboard" goes to `/`
+   (the design's two-mode `.syn-back`, mapped to plain links in the MPA). SSR, so both ride into
+   the mobile drawer clone too. On the dashboard itself "Your Dashboard" is marked current. */
 .reader-sidebar__home { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px;
                         border-radius: var(--radius-sm); text-decoration: none;
                         color: var(--text-secondary); font-family: var(--font-sans);
@@ -291,6 +292,7 @@ body:has(.reader-sticky[data-on="true"]) .reader-expand { top: 120px; }
                         transition: background var(--dur-fast), color var(--dur-fast); }
 .reader-sidebar__home:hover { background: var(--bg-hover); color: var(--text-primary); }
 .reader-sidebar__home svg { width: 16px; height: 16px; }
+.reader-sidebar__home--current { background: var(--bg-hover); color: var(--text-primary); }
 .reader-sidebar__back { font-family: var(--font-mono); font-size: 11px;
                         text-transform: uppercase; letter-spacing: 0.14em; text-align: left;
                         color: hsl(var(--muted-foreground)); background: none; border: 0;
@@ -392,10 +394,6 @@ body:has(.reader-sticky[data-on="true"]) .reader-expand { top: 120px; }
 .reader-sidebar__inner[data-view="browse"] .reader-sidebar__browse { display: flex; }
 .reader-sidebar__browse-list { list-style: none; margin: 0; padding: 0;
                                display: flex; flex-direction: column; gap: 2px; }
-.reader-sidebar__browse-all { font-family: var(--font-mono); font-size: 11px; text-transform: uppercase;
-                              letter-spacing: 0.1em; color: var(--text-secondary); text-decoration: none;
-                              padding: 6px 8px; }
-.reader-sidebar__browse-all:hover { color: var(--brand); }
 
 /* ── the compact rail ── */
 .reader-rail { display: flex; flex-direction: column; align-items: center; gap: 8px;

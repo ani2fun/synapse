@@ -69,8 +69,8 @@ test.describe("private book — a listed reader, and one who is not", () => {
     await expect(page.locator(".reader-sidebar [data-private-shelf].reader-sidebar__eyebrow")).toHaveText("Your private books");
     await expect(publicShelf.locator(".reader-sidebar__book--active")).toHaveCount(0);
 
-    // The library landing is rendered from the anonymous index, so the book reaches it only
-    // after the session settles — as its own group, ahead of the public grid.
+    // The dashboard is rendered from the anonymous index, so the book reaches it only
+    // after the session settles — as its own untitled group, ahead of the public rows.
     await page.goto("/");
     const mine = page.locator("#lib-private-group");
     await expect(mine).toBeVisible({ timeout: 30_000 });

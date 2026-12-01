@@ -26,7 +26,8 @@ export function escapeHtml(text: string): string {
 }
 
 /** One `<li>` per book: a link to its first lesson, or a dimmed span when it has none yet. The
- *  current book is marked active, as the server marks it. */
+ *  current book is marked active, as the server marks it, and flips the face back to the book
+ *  view (`data-sidebar-view`) rather than leaving the page. */
 export function browseRowsHtml(books: Book[], currentSlug: string | null, { locked = false } = {}): string {
   const icon = locked ? LOCK_ICON : BOOK_ICON;
   return books
@@ -36,7 +37,7 @@ export function browseRowsHtml(books: Book[], currentSlug: string | null, { lock
       if (!path) return `<li><span class="reader-sidebar__book reader-sidebar__book--empty">${title}</span></li>`;
       const active = book.slug === currentSlug;
       const cls = active ? "reader-sidebar__book reader-sidebar__book--active" : "reader-sidebar__book";
-      const current = active ? ' aria-current="page"' : "";
+      const current = active ? ' aria-current="page" data-sidebar-view="book"' : "";
       return `<li><a class="${cls}" href="/synapse/${path}"${current}>${title}</a></li>`;
     })
     .join("");

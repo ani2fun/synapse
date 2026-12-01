@@ -374,10 +374,10 @@ function wireNavDrawer(done: Set<string>): void {
 // TWO-MODE SIDEBAR (book contents ⇄ all-books browse)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** "Back to Main" flips the Expanded face from the current book's contents to the library browse
- *  list (all books); the browse view's own back button flips it back. Delegated on `document`, so
- *  one handler drives the desktop sidebar AND the cloned drawer (a clone carries no listeners). The
- *  trigger is an `<a href="/">`, so without JS it still falls back to the library page. */
+/** "Back to Main" flips the Expanded face from the current book's contents to the browse list (all
+ *  books); the current book's row in that list flips it back. Delegated on `document`, so one
+ *  handler drives the desktop sidebar AND the cloned drawer (a clone carries no listeners). Both
+ *  triggers are links, so without JS they fall back to the dashboard and the book's first lesson. */
 function wireSidebarViewToggle(): void {
   document.addEventListener("click", (event) => {
     const target = event.target;

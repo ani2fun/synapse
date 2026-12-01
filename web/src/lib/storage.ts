@@ -73,6 +73,8 @@ export const READER_PROGRESS_KEY = "reader-progress";
 export const READER_LAST_KEY = "reader-last";
 /** The sidebar's persisted face: expanded / compact / hidden. */
 export const READER_SIDEBAR_KEY = "reader-sidebar";
+/** The dashboard book table's sort, as `key:dir` (`bookSort.ts`); absent means the authored order. */
+export const LIBRARY_SORT_KEY = "library-sort";
 /** The problem workbench's two-pane split percentage. */
 export const PROBLEM_PANE_KEY = "problem-pane";
 /** The problem workbench's remembered editorial approach tab. */

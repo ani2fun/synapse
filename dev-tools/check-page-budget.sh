@@ -6,10 +6,10 @@
 # (Monaco, keycloak-js, mermaid, the viz wasm) are dynamic imports and never appear in the HTML —
 # they stay out of the sum BY CONSTRUCTION, not by glob.
 #
-# Seven page kinds, one budget each: the landing, a prose lesson, a problem page, the blog list,
+# Seven page kinds, one budget each: the dashboard, a prose lesson, a problem page, the blog list,
 # the two diagram editors, and the visualisation lab.
 # Measured against fixture content, in the shape this script runs in (pre-rendering OFF):
-# landing 44 · lesson 58 · problem 57 · blog 13 · d2lab 48 · mmdlab 49 · vizlab 50 · codelab 48 KiB gz. With pre-rendering ON the
+# dashboard 49 · lesson 62 · problem 61 · blog 14 · d2lab 50 · mmdlab 50 · vizlab 52 · codelab 48 KiB gz. With pre-rendering ON the
 # lesson measures ~64 — inline SVG, counted in the document's own gzip, not new JavaScript.
 # (Astro 7 / Vite 8 took 1-2 KiB off every page: rolldown chunks the same graph slightly tighter.)
 # These drift with ordinary feature work (the reader redesign, the long-form stylesheet and the
@@ -68,14 +68,14 @@ measure_page() {
   kib=$((total / 1024))
   local count
   count=$(printf '%s\n' "$assets" | grep -c . || true)
-  printf '  %-8s %s — %d assets, %d KiB gz\n' "$label" "$path" "$count" "$kib"
+  printf '  %-9s %s — %d assets, %d KiB gz\n' "$label" "$path" "$count" "$kib"
   if ((kib > PAGE_BUDGET_KIB)); then
     echo "  ✗ $label is over the ${PAGE_BUDGET_KIB} KiB page budget"
     return 1
   fi
 }
 
-measure_page "landing" "/" || fail=1
+measure_page "dashboard" "/" || fail=1
 measure_page "lesson" "$LESSON_PATH" || fail=1
 measure_page "problem" "$PROBLEM_PATH" || fail=1
 measure_page "blog" "/blog" || fail=1

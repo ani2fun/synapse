@@ -14,7 +14,7 @@ import "../../styles/search.css";
 // The account chip's classes live in reader.css (`.account-chip*`), and the chip renders in the
 // GLOBAL header — so its stylesheet belongs here rather than only on lesson pages (which also
 // import it; Vite dedupes). Every reader.css selector is scoped (`html[data-reader-*]`, `.reader-*`,
-// `.account-chip*`, `.lesson`, `.synapse-prose`), so nothing leaks onto the landing / blog pages.
+// `.account-chip*`, `.lesson`, `.synapse-prose`), so nothing leaks onto the blog or the dashboard's cards.
 import "../../styles/reader.css";
 import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
@@ -24,7 +24,7 @@ interface Props {
   description?: string;
   /** Site-relative path for canonical + og:url; omitted = no canonical tag. */
   canonicalPath?: string;
-  /** Landing page ONLY: lesson pages own their vertical rhythm, and problem pages are a
+  /** The dashboard ONLY: lesson pages own their vertical rhythm, and problem pages are a
    *  fixed-height two-pane layout with no page scroll at all — a footer there is unreachable or
    *  fights the panes. Rendering it everywhere surfaced as broken pane scrolling on problem
    *  pages. */

@@ -1,22 +1,29 @@
 ---
-// The real library landing, classed so library.css + tour.css apply unchanged.
-// SSR renders the hero + book grid synchronously in one fetch — there is no client-side Loading
-// state here: the fetch either resolves before the response is written, or it fails and the
-// page shows an error message directly.
+// The reader's Dashboard, at `/`. It wears the same shell as a lesson: the reader sidebar on the
+// left, showing only its browse face (every book, "Your Dashboard" marked as the page you are on),
+// and one wide main column. No right rail, so reader.css lays the page out in two columns. It is the
+// one page with the site footer (and its build tag): it scrolls like a document, where a lesson
+// owns its own vertical rhythm.
 //
-// The `SynapseTour` carousel (components/Tour.astro + islands/tour.ts). Slide 4's REAL widget is
-// a planted `.viz-widget` the lazy viz loader mounts when the slide first shows.
+// The main column, top to bottom: the guided tour (components/Tour.astro + islands/tour.ts; slide
+// 4's REAL widget is a planted `.viz-widget` the lazy viz loader mounts when the slide first
+// shows), the resume card's mount, the book search box (centred), and the book table — one row per
+// book, grouped under its category, every row a link to the book's first lesson.
 //
-// The "N/M read" progress chips and the `.lib-continue` resume card are NOT rendered here
-// either — `localStorage` has no SSR equivalent, so both are injected post-hydration by
-// islands/library.ts (see that file's doc comment for the island-props pattern chosen).
+// SSR renders everything from one index fetch — there is no client-side Loading state: the fetch
+// either resolves before the response is written, or it fails and the page says so. The progress
+// chips, the `.lib-continue` resume card, the private books and the search filter are all
+// browser-side (`localStorage` and the bearer have no SSR equivalent), done by islands/library.ts.
 import Base from "../layouts/Base.astro";
-import BookCard from "../components/BookCard.astro";
+import BookRow from "../components/BookRow.astro";
+import Sidebar from "../components/Sidebar.astro";
 import Tour from "../components/Tour.astro";
 import { fetchIndex } from "../lib/api/client";
 import type { CatalogEntry, SynapseIndex } from "../lib/api/client";
+import { allBooksOf } from "../lib/catalog/tree";
 import type { components } from "../lib/api/schema.gen";
 
+import "../../styles/reader.css";
 import "../../styles/library.css";
 import "../../styles/tour.css";
 // The tour's slide-4 widget is a real WidgetHost — its chrome lives in viz.css.
@@ -44,6 +51,8 @@ function booksOf(entries: CatalogEntry[]): Book[] {
   return out;
 }
 
+const books = index ? allBooksOf(index) : [];
+
 // Embedded for islands/library.ts — re-uses the SAME fetch this page already made rather than
 // a second client-side round trip. `<` is escaped so a book title/description containing
 // "</script" cannot break out of the tag early.
@@ -52,81 +61,103 @@ const indexJson = index ? JSON.stringify(index).replace(/</g, "\\u003c") : null;
 
 <Base title="Synapse" footer={true}>
   <main class="shell-main">
-    <div class="library">
-      <section class="lib-hero">
-        <div class="lib-hero__pill">
-          <span class="lib-hero__dot" aria-hidden="true"></span>
-          A guided tour — everything Synapse can do
-        </div>
-        <Tour index={index} />
-        <div class="lib-hero__ctas">
-          <button class="lib-hero__cta lib-hero__cta--primary" id="lib-start-reading" type="button">
-            <svg
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
-              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
-            </svg>
-            Start reading
-          </button>
-          <a class="lib-hero__cta lib-hero__cta--ghost" href="/blog">
-            <svg
-              viewBox="0 0 24 24"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path
-                d="M12 7.5h1.5m-1.5 3h1.5m-7.5 3h7.5m-7.5 3h7.5m3-9h3.375c.621 0 1.125.504 1.125 1.125V18a2.25 2.25 0 0 1-2.25 2.25M16.5 7.5V18a2.25 2.25 0 0 0 2.25 2.25M16.5 7.5V4.875c0-.621-.504-1.125-1.125-1.125H4.125C3.504 3.75 3 4.254 3 4.875V18a2.25 2.25 0 0 0 2.25 2.25h13.5M6 7.5h3v3H6v-3Z"
-              ></path>
-            </svg>
-            Read the blog
-          </a>
-        </div>
-      </section>
+    <div class="reader-layout" data-sidebar="expanded">
+      <aside class="reader-sidebar" aria-label="Library">
+        <Sidebar books={books} currentPath="" />
+      </aside>
 
-      <div id="lib-continue-mount"></div>
+      <article class="reader-layout__main">
+        <div class="dashboard">
+          <section class="lib-hero">
+            <div class="lib-hero__pill">
+              <span class="lib-hero__dot" aria-hidden="true"></span>
+              A guided tour — everything Synapse can do
+            </div>
+            <Tour index={index} />
+          </section>
 
-      {
-        loadError ? (
-          <p class="error">The library failed to load: {loadError}</p>
-        ) : (
-          index && (
-            <section id="library-grid" class="lib-section library__body">
-              <h2 class="lib-section__title">The books</h2>
-              <div class="lib-grid">
-                {index.entries.map((catalogEntry: CatalogEntry) =>
-                  catalogEntry.kind === "category" ? (
-                    <div class="lib-group">
-                      <div class="lib-group__title">{catalogEntry.title}</div>
-                      <div class="lib-grid lib-grid--nested">
-                        {booksOf(catalogEntry.entries).map((book) => (
-                          <BookCard book={book} />
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <BookCard book={catalogEntry} />
-                  ),
-                )}
-              </div>
-            </section>
-          )
-        )
-      }
+          <div id="lib-continue-mount"></div>
+
+          {
+            loadError ? (
+              <p class="error">The library failed to load: {loadError}</p>
+            ) : (
+              index && (
+                <section id="library-grid" class="lib-section library__body">
+                  <div class="lib-section__head">
+                    <h2 class="lib-section__title">The books</h2>
+                    <label class="lib-search">
+                      <svg
+                        class="lib-search__ic"
+                        viewBox="0 0 24 24"
+                        width="16"
+                        height="16"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <circle cx="11" cy="11" r="7" />
+                        <path d="m20 20-3.5-3.5" />
+                      </svg>
+                      <input
+                        type="search"
+                        id="lib-search"
+                        class="lib-search__input"
+                        aria-label="Search books"
+                        placeholder="Search books…"
+                        autocomplete="off"
+                        spellcheck="false"
+                      />
+                    </label>
+                  </div>
+                  <p class="lib-empty" id="lib-search-empty" role="status" hidden>
+                    No books match.
+                  </p>
+                  <div class="lib-table__head">
+                    <span class="lib-table__index" aria-hidden="true">#</span>
+                    <button type="button" class="lib-sort" data-sort-key="title">
+                      Book<span class="lib-sr" data-sort-state>, sort A to Z</span>
+                    </button>
+                    <span aria-hidden="true">About</span>
+                    <button type="button" class="lib-sort lib-sort--num" data-sort-key="chapters">
+                      Chapters<span class="lib-sr" data-sort-state>, sort most chapters first</span>
+                    </button>
+                    <button type="button" class="lib-sort lib-sort--num" data-sort-key="lessons">
+                      Lessons<span class="lib-sr" data-sort-state>, sort most lessons first</span>
+                    </button>
+                    <button type="button" class="lib-sort lib-sort--lock" data-sort-key="private" title="Sort by private or public">
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="4" y="11" width="16" height="10" rx="2" />
+                        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                      </svg>
+                      <span class="lib-sr">Private</span><span class="lib-sr" data-sort-state>, sort private books first</span>
+                    </button>
+                  </div>
+                  <div class="lib-table">
+                    {index.entries.map((catalogEntry: CatalogEntry) =>
+                      catalogEntry.kind === "category" ? (
+                        <div class="lib-group">
+                          <div class="lib-group__title">{catalogEntry.title}</div>
+                          <div class="lib-rows">
+                            {booksOf(catalogEntry.entries).map((book) => (
+                              <BookRow book={book} />
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <BookRow book={catalogEntry} />
+                      ),
+                    )}
+                  </div>
+                </section>
+              )
+            )
+          }
+        </div>
+      </article>
     </div>
   </main>
   {indexJson && <script type="application/json" id="library-index-data" set:html={indexJson} />}
