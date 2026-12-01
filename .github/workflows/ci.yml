@@ -467,6 +467,18 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+      - name: cache the browser's system packages
+        # `playwright install --with-deps` apt-installs ~22 MB, mostly CJK and fallback fonts.
+        # Azure's Ubuntu mirror stalls on those large files often enough to add 3-6 minutes to a
+        # shard. The `.deb`s are kept here and put back into apt's archive before the install, so
+        # apt verifies them and downloads nothing. The fonts come from the release pocket and do
+        # not change. A security update to another package costs that one download, and the
+        # restore key still reuses everything else.
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/apt-playwright
+          key: apt-playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
+          restore-keys: apt-playwright-${{ runner.os }}-
       - name: build the stack and install playwright, in parallel
         # Run one after another, these steps cost ~80 s per shard, and most of that is waiting:
         # the Playwright install is network and apt, the builds are CPU. So the install runs
@@ -484,7 +496,24 @@ jobs:
           declare -A pids
           task() { local name=$1; shift; ( "$@" ) >"/tmp/setup-$name.log" 2>&1 & pids[$name]=$!; }
 
-          task playwright bash -c 'cd e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium'
+          # The `.deb`s cached above go back into apt's archive first, and every `.deb` apt holds
+          # afterwards goes back into the cache. On a miss, a mirror that stops sending is dropped
+          # after 15 s rather than apt's default, and apt moves on to the next mirror.
+          install_playwright() {
+            printf 'Acquire::http::Timeout "15";\nAcquire::Retries "3";\n' \
+              | sudo tee /etc/apt/apt.conf.d/99-fail-fast >/dev/null
+            local debs=(~/.cache/apt-playwright/*.deb)
+            if [ -e "${debs[0]}" ]; then
+              sudo cp "${debs[@]}" /var/cache/apt/archives/
+              echo "apt: restored ${#debs[@]} cached packages"
+            fi
+            (cd e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium) || return 1
+            mkdir -p ~/.cache/apt-playwright
+            cp /var/cache/apt/archives/*.deb ~/.cache/apt-playwright/ 2>/dev/null
+            echo "apt: $(ls ~/.cache/apt-playwright | wc -l) packages kept for the next run"
+          }
+
+          task playwright install_playwright
           if ! dev-tools/build-viz-wasm.sh release >/tmp/setup-wasm.log 2>&1; then
             cat /tmp/setup-wasm.log; echo "::error::the viz wasm build failed"
             wait; exit 1
