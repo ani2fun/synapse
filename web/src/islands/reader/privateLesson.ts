@@ -21,7 +21,7 @@ import { DEFAULT_LEFT_PCT } from "../../lib/catalog/pane";
 import { bookVersionHtml } from "../../lib/catalog/bookVersion";
 import { humanize, problemFrame } from "../../lib/catalog/problemFrame";
 import { CHEVRON_ICON, HOME_ICON } from "../../lib/catalog/sidebarIcons";
-import { allBooksOf, bookOf, chapterProblems, problemContentSplit } from "../../lib/catalog/tree";
+import { allBooksOf, bookOf, chapterProblems, problemContentSplit, shelfOrder } from "../../lib/catalog/tree";
 import * as log from "../../lib/log";
 import { installPrivateMedia, resolveMedia } from "../../lib/privateMedia";
 import { boot, getState, signIn, subscribe } from "../auth/store";
@@ -77,7 +77,7 @@ function tree(entries: BookEntry[], prefix: string[], current: string): string {
 /** The same two faces `Sidebar.astro` renders for a public book: the book's contents, and — behind
  *  "Back to Main" — every public book, then the reader's private shelf with this book marked. */
 function renderSidebar(aside: HTMLElement, book: Book, index: SynapseIndex, current: string): void {
-  const publicBooks = allBooksOf(index).filter((candidate) => candidate.private !== true);
+  const publicBooks = shelfOrder(allBooksOf(index).filter((candidate) => candidate.private !== true));
   aside.innerHTML =
     `<div class="reader-sidebar__inner" data-view="book" data-book-slug="${escape(book.slug)}">` +
     `<div class="reader-sidebar__book-view">` +
@@ -92,7 +92,7 @@ function renderSidebar(aside: HTMLElement, book: Book, index: SynapseIndex, curr
     `<div class="reader-sidebar__browse">` +
     `<div class="reader-sidebar__toprow"><a class="reader-sidebar__home" href="/">` +
     `${HOME_ICON}<span>Your Dashboard</span></a></div>` +
-    `<div class="reader-sidebar__eyebrow">All courses</div>` +
+    `<div class="reader-sidebar__eyebrow">Start Learning</div>` +
     `<ul class="reader-sidebar__browse-list">${browseRowsHtml(publicBooks, book.slug)}</ul>` +
     `</div></div>`;
   mountPrivateShelf(index, aside);

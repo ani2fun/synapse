@@ -1,6 +1,6 @@
 // The "Your private books" shelf on the sidebar's browse face. The rail is server-rendered from
 // the anonymous index, so this adds the reader's own books once the session is known: it fetches
-// the index WITH the bearer and slots the shelf under the public "All courses" list in every
+// the index WITH the bearer and slots the shelf under the public "Start Learning" list in every
 // browse face in the document — the desktop aside and the problem page's hidden drawer source.
 // The mobile drawer clones the aside when it opens, so it carries the shelf with no work here.
 //

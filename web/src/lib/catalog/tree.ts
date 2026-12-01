@@ -124,6 +124,15 @@ export function bookOf(index: SynapseIndex, lessonPath: string[]): Book | null {
   return find(index.entries, lessonPath);
 }
 
+/** Books in the sidebar's order: by each book's `order`, lowest first, ignoring categories. The
+ *  sidebar is one flat list, so a book inside a category can sit above a top-level one, while the
+ *  catalog keeps its category bands (and every URL under them). A book with no `order` goes after
+ *  every numbered one, and ties keep the order they arrived in. */
+export function shelfOrder(books: Book[]): Book[] {
+  const rank = (book: Book): number => book.order ?? Number.POSITIVE_INFINITY;
+  return [...books].sort((a, b) => rank(a) - rank(b));
+}
+
 /** Every book in the catalog, DFS through categories — the reader's "Back to Main" browse list. */
 export function allBooksOf(index: SynapseIndex): Book[] {
   const out: Book[] = [];

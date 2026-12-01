@@ -1,4 +1,4 @@
-// 18 cases covering tree.ts's pure catalog navigation helpers.
+// 16 cases covering tree.ts's pure catalog navigation helpers.
 
 import { describe, expect, it } from "vitest";
 import type { components } from "../api/schema.gen";
@@ -10,6 +10,7 @@ import {
   problemContentSplit,
   pruneEntries,
   readingOrder,
+  shelfOrder,
   chapterCount,
   lessonCount,
 } from "./tree";
@@ -209,5 +210,19 @@ describe("tree", () => {
     const result = chapterProblems(ownDirs, "learn/dsa/problems/if-else-if/if-else-if");
     expect(result?.problems).toHaveLength(3);
     expect(result?.at).toBe(1);
+  });
+});
+
+describe("shelfOrder", () => {
+  const titled = (title: string, order: number | null): Book => ({ ...book(), title, order }) as Book;
+
+  it("sortsByOrderAcrossCategories", () => {
+    const books = [titled("DSA", 2), titled("Synapse", 8), titled("Java", 1), titled("Tooling", 7)];
+    expect(shelfOrder(books).map((b) => b.title)).toEqual(["Java", "DSA", "Tooling", "Synapse"]);
+  });
+
+  it("putsUnnumberedBooksLastAndKeepsTiesInArrivalOrder", () => {
+    const books = [titled("Loose", null), titled("B", 3), titled("A", 3)];
+    expect(shelfOrder(books).map((b) => b.title)).toEqual(["B", "A", "Loose"]);
   });
 });

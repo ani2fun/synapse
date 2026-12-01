@@ -2,9 +2,10 @@
 // The reader sidebar's Expanded face, server-rendered — a two-mode left rail (the design's
 // `.syn-side`). BOOK view: a "Back to Main" toggle, the book header (tile · "Course" · title ·
 // description · a progress bar reader.ts fills), and the reading-order tree. MAIN/BROWSE view:
-// every book in the catalog, the current one marked, topped by "Your Dashboard" — a link to `/`,
-// the reader's dashboard. The marked book row is the way back: it flips the face to the book view
-// instead of leaving the page, and its href (the book's first lesson) is the no-JS fallback.
+// every book in the catalog under "Start Learning", in each book's `order` (shelfOrder), the
+// current one marked, topped by "Your Dashboard" — a link to `/`, the reader's dashboard. The
+// marked book row is the way back: it flips the face to the book view instead of leaving the
+// page, and its href (the book's first lesson) is the no-JS fallback.
 // islands/reader.ts toggles `data-view` (delegated, so the cloned mobile drawer works too). The
 // `<a href="/">` on "Back to Main" is the no-JS fallback to the dashboard.
 //
@@ -13,7 +14,7 @@
 // The Compact rail + the three persisted collapse modes are layered on by islands/chrome.ts.
 import SidebarTree from "./SidebarTree.astro";
 import { BOOK_ICON as bookIcon, CHEVRON_ICON as chevron, HOME_ICON as homeIcon } from "../lib/catalog/sidebarIcons";
-import { bookPrefix, firstLessonPath } from "../lib/catalog/tree";
+import { bookPrefix, firstLessonPath, shelfOrder } from "../lib/catalog/tree";
 import type { components } from "../lib/api/schema.gen";
 
 type Book = components["schemas"]["BookDto"];
@@ -79,10 +80,10 @@ const onDashboard = book === null;
         <span>Your Dashboard</span>
       </a>
     </div>
-    <div class="reader-sidebar__eyebrow">All courses</div>
+    <div class="reader-sidebar__eyebrow">Start Learning</div>
     <ul class="reader-sidebar__browse-list">
       {
-        books.map((b) => {
+        shelfOrder(books).map((b) => {
           const bp = firstLessonPath(b);
           const active = b.slug === book?.slug;
           return bp ? (
