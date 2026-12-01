@@ -128,6 +128,10 @@ fi
 # never be served. A cargo feature rather than an env var on purpose: the production binary does
 # not contain the branch at all, so ADR-RS002's guarantee stays structural. Only this loop enables
 # it, and check-conventions.sh asserts the image build does not.
+#
+# That material is PRIVATE even here: only these readers see it, signed in, behind the same lock a
+# private satellite carries. An anonymous visitor to the dev server never does.
+export SYNAPSE_LOCAL_ONLY_READERS="${SYNAPSE_LOCAL_ONLY_READERS-ani2fun,tester,test1}"
 cargo build -p synapse-server --features render-local-only --quiet
 ./target/debug/synapse-server &
 SERVER_PID=$!

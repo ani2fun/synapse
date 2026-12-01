@@ -144,6 +144,12 @@ pub struct AppConfig {
     /// can give it. A local path cannot live in a shared registry, so this is the one thing the
     /// database genuinely cannot express. Env: `SYNAPSE_LOCAL_SOURCES`.
     pub local_sources: String,
+    /// Who may read `local-only-content/` when a `render-local-only` build mounts it, as a
+    /// comma-separated username list. That material is always PRIVATE: blank grants nobody, so a
+    /// dev server shows those books to a signed-in reader on this list and to no one else. The
+    /// production binary does not mount the directory, so there this setting has nothing to gate.
+    /// Env: `SYNAPSE_LOCAL_ONLY_READERS`.
+    pub local_only_readers: String,
     /// Seconds between reconciles of the source registry against disk. Matches git-sync's cadence
     /// for the primary checkout, which is what the content `max-age` is tuned to. `0` disables the
     /// loop entirely — satellites then never sync, which is the right shape for tests.
@@ -197,6 +203,7 @@ impl Default for AppConfig {
             content_cache: "../.synapse-content-cache".to_owned(),
             content_sync_seconds: 60,
             local_sources: String::new(),
+            local_only_readers: String::new(),
             github_token: String::new(),
         }
     }
@@ -252,6 +259,14 @@ impl AppConfig {
     /// function's — a set built to a second recipe is a set that stops matching the verifier.
     pub fn admin_user_set(&self) -> std::collections::HashSet<Username> {
         self.admin_users.split(',').filter_map(Username::parse).collect()
+    }
+
+    /// `SYNAPSE_LOCAL_ONLY_READERS` as the canonical set, parsed like `ADMIN_USERS`.
+    pub fn local_only_reader_set(&self) -> std::collections::BTreeSet<Username> {
+        self.local_only_readers
+            .split(',')
+            .filter_map(Username::parse)
+            .collect()
     }
 }
 

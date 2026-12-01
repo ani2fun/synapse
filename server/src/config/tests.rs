@@ -177,3 +177,19 @@ fn synapse_root_maps_onto_content_root() {
         Ok(())
     });
 }
+
+#[test]
+fn local_only_material_grants_nobody_by_default() {
+    assert!(AppConfig::default().local_only_reader_set().is_empty());
+}
+
+#[test]
+fn local_only_readers_come_from_their_env_as_canonical_names() {
+    figment::Jail::expect_with(|jail| {
+        jail.set_env("SYNAPSE_LOCAL_ONLY_READERS", " Ani2fun, tester ,, ");
+        let set = AppConfig::load().map_err(|e| *e)?.local_only_reader_set();
+        assert_eq!(set.len(), 2);
+        assert!(set.contains(&Username::parse("ANI2FUN").expect("a non-blank name")));
+        Ok(())
+    });
+}
