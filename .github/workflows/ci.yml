@@ -425,8 +425,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # `dev-tools/e2e` builds and starts the d2 renderer for the server-drawn pass.
+      # `dev-tools/e2e` builds and starts the d2 renderer for the server-drawn pass, and only the
+      # LAST shard runs that pass (`owns_suite_extras`), so the other shards skip Go's 10 s.
       - uses: actions/setup-go@v7
+        if: matrix.shard == strategy.job-total
         with:
           go-version-file: d2-render/go.mod
           cache-dependency-path: d2-render/go.sum
@@ -455,12 +457,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: viz wasm (release — see the job comment)
-        run: dev-tools/build-viz-wasm.sh release
-      - name: build the Astro app
-        working-directory: web
-        run: npm ci && npm run build
+          cache-dependency-path: |
+            web/package-lock.json
+            e2e/package-lock.json
       # Chromium is ~130 MB and rust-cache does not cover it — without this the browser is
       # re-downloaded on every run.
       - name: cache the browser
@@ -468,9 +467,41 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('e2e/package-lock.json') }}
-      - name: install playwright
-        working-directory: e2e
-        run: npm ci && npx playwright install --with-deps chromium
+      - name: build the stack and install playwright, in parallel
+        # Run one after another, these steps cost ~80 s per shard, and most of that is waiting:
+        # the Playwright install is network and apt, the builds are CPU. So the install runs
+        # beside the builds. The viz wasm (release — see the job comment) goes first because the
+        # Astro build imports it. The server build waits for the wasm anyway: both use
+        # `target/`, and cargo holds a lock on the build directory. It then runs beside the
+        # Astro build. `dev-tools/e2e` finds every output in place and builds nothing again.
+        #
+        # Each task writes its own log, printed whole afterwards, so interleaved output never
+        # hides an error. Every task is awaited before the step fails, so one failure does not
+        # hide another.
+        run: |
+          set +e -uo pipefail
+          SECONDS=0
+          declare -A pids
+          task() { local name=$1; shift; ( "$@" ) >"/tmp/setup-$name.log" 2>&1 & pids[$name]=$!; }
+
+          task playwright bash -c 'cd e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium'
+          if ! dev-tools/build-viz-wasm.sh release >/tmp/setup-wasm.log 2>&1; then
+            cat /tmp/setup-wasm.log; echo "::error::the viz wasm build failed"
+            wait; exit 1
+          fi
+          echo "viz wasm built at ${SECONDS}s"
+          task web bash -c 'cd web && npm ci --no-audit --no-fund && npm run build'
+          task server cargo build -p synapse-server
+
+          failed=0
+          for name in playwright web server; do
+            if wait "${pids[$name]}"; then
+              echo "::group::$name (done by ${SECONDS}s)"; cat "/tmp/setup-$name.log"; echo "::endgroup::"
+            else
+              cat "/tmp/setup-$name.log"; echo "::error::$name failed"; failed=1
+            fi
+          done
+          exit $failed
       - name: smoke
         # `set -o pipefail` is LOAD-BEARING. A pipeline's exit status is its LAST command's, and
         # `tee` always succeeds — so without this, a failing Playwright run reports success and
