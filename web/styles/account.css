@@ -99,6 +99,9 @@
 /* The content-repository form carries a third field. An order is one or two digits, so it does not
    earn a share of the row the way a repository name and a grouping do. */
 .admin__input--order { flex: 0 0 5.5rem; }
+/* The same field inside a table row, where it edits that row's order in place: sized to its two
+   digits, so the Placement column stays as narrow as its text. */
+.admin__input--inline { width: 4.5rem; padding: 0.2rem 0.45rem; }
 /* Cross-source conflicts, under the table. Advisory, not failures — the library is serving; these
    say which copy won — so they read as notes rather than as the error banner above them. */
 .admin__warnings { margin: 0.75rem 0 0; padding: 0.6rem 0.85rem; list-style: none;

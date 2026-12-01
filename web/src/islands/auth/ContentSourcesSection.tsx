@@ -151,13 +151,13 @@ export function ContentSourcesSection() {
   };
 
   /**
-   * Enable/disable and public/private are re-registrations: the row is an upsert keyed on the
-   * derived id, and EVERY field travels — a re-registration that forgot `visibility` would quietly
-   * publish a private book, which is the one mistake this screen must make impossible.
+   * Enable/disable, public/private and the order are re-registrations: the row is an upsert keyed
+   * on the derived id, and EVERY field travels — a re-registration that forgot `visibility` would
+   * quietly publish a private book, which is the one mistake this screen must make impossible.
    */
   const reregister = (
     row: ContentSource,
-    change: Partial<Pick<ContentSource, "enabled" | "visibility">>,
+    change: Partial<Pick<ContentSource, "enabled" | "visibility" | "order">>,
     verb: string,
   ) => {
     setStatus({ kind: "busy", message: `${verb} ${row.repo}…` });
@@ -167,7 +167,7 @@ export function ContentSourcesSection() {
           repo: row.repo,
           branch: row.branch,
           grouping: row.grouping === "" ? null : row.grouping,
-          order: row.order ?? null,
+          order: change.order ?? row.order ?? null,
           enabled: change.enabled ?? row.enabled,
           visibility: change.visibility ?? row.visibility,
         });
@@ -182,6 +182,12 @@ export function ContentSourcesSection() {
     reregister(row, { enabled }, enabled ? "Enabling" : "Disabling");
   const setVisibilityOf = (row: ContentSource, next: "public" | "private") =>
     reregister(row, { visibility: next }, next === "private" ? "Making private" : "Making public");
+  /** A row's order, edited in place: the sync loop republishes placements on its next tick, so the
+   *  shelf moves within a minute without anything being re-fetched. */
+  const setOrderOf = (row: ContentSource, order: number) => {
+    log.debug(`content sources: ${row.id} order ${row.order ?? "none"} → ${order}`);
+    reregister(row, { order }, `Moving ${row.repo} to ${order}:`);
+  };
 
   const remove = (row: ContentSource) => {
     setStatus({ kind: "busy", message: `Removing ${row.repo}…` });
@@ -267,6 +273,7 @@ export function ContentSourcesSection() {
         rows={rows}
         setEnabled={setEnabled}
         setVisibility={setVisibilityOf}
+        setOrder={setOrderOf}
         remove={remove}
         readersOf={readersOf}
         toggleReaders={(id) => setReadersOf((open) => (open === id ? null : id))}
@@ -286,6 +293,7 @@ function SourcesTable({
   rows,
   setEnabled,
   setVisibility,
+  setOrder,
   remove,
   readersOf,
   toggleReaders,
@@ -293,6 +301,7 @@ function SourcesTable({
   rows: Rows;
   setEnabled: (row: ContentSource, enabled: boolean) => void;
   setVisibility: (row: ContentSource, next: "public" | "private") => void;
+  setOrder: (row: ContentSource, order: number) => void;
   remove: (row: ContentSource) => void;
   readersOf: string | null;
   toggleReaders: (id: string) => void;
@@ -323,7 +332,8 @@ function SourcesTable({
             </td>
             <td>
               {row.grouping === "" ? "top level" : row.grouping}
-              {row.order === null || row.order === undefined ? "" : ` · ${row.order}`}
+              {" · "}
+              <OrderInput row={row} commit={setOrder} />
             </td>
             <td>
               {row.lastError ? (
@@ -362,6 +372,44 @@ function SourcesTable({
         ))}
       </tbody>
     </table>
+  );
+}
+
+/**
+ * The row's order, editable in place. It commits on Enter or on leaving the field, and only when
+ * the number changed — a click through the table must not re-register every row it crosses. A
+ * value that is not a whole number snaps back, because an order is what positions the book and a
+ * blank one would quietly send it to the end. Keyed on the stored order, so a reload after the
+ * save remounts it with what the server now holds.
+ */
+function OrderInput({ row, commit }: { row: ContentSource; commit: (row: ContentSource, order: number) => void }) {
+  const stored = row.order ?? null;
+  const settle = (field: HTMLInputElement) => {
+    const parsed = Number.parseInt(field.value, 10);
+    if (Number.isNaN(parsed)) {
+      field.value = stored === null ? "" : String(stored);
+      return;
+    }
+    if (parsed !== stored) commit(row, parsed);
+  };
+  return (
+    <input
+      key={`${row.id}:${stored ?? ""}`}
+      class="admin__input admin__input--order admin__input--inline"
+      type="number"
+      step={1}
+      aria-label={`order of ${row.repo}`}
+      placeholder="order"
+      defaultValue={stored === null ? "" : String(stored)}
+      onBlur={(event) => settle(event.currentTarget)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") {
+          event.currentTarget.value = stored === null ? "" : String(stored);
+          event.currentTarget.blur();
+        }
+      }}
+    />
   );
 }
 
