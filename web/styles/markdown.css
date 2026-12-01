@@ -110,8 +110,10 @@
                    text-decoration-color: color-mix(in srgb, var(--text-link) 40%, transparent); }
 .synapse-prose a:hover { text-decoration-color: currentColor; }
 
-/* The dark code slab — shiki variable values verbatim from the oracle. */
-.synapse-prose pre:not(.not-prose *) {
+/* The dark code slab — shiki variable values verbatim from the oracle. A quiz card is
+   `.not-prose`, so its highlighted `input` snippet (Quiz.tsx) opts back in by name. */
+.synapse-prose pre:not(.not-prose *),
+.quiz__input--highlighted pre {
   --shiki-background: #2d2d2d;
   --shiki-foreground: #d6d3cc;
   --shiki-token-keyword: #7e88e6;
@@ -133,7 +135,8 @@
   font-size: 13px;
   line-height: 20px;
 }
-.synapse-prose pre code {
+.synapse-prose pre code,
+.quiz__input--highlighted pre code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   background: none;
   padding: 0;

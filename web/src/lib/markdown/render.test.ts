@@ -399,6 +399,29 @@ describe("quiz fences → interactive card placeholder", () => {
     expect(html).toContain("Quiz ignored");
     expect(html).toContain("<pre");
   });
+
+  it("an `input` snippet with a `lang` is highlighted inside the placeholder", async () => {
+    const quiz = { prompt: "What does it print?", input: "int i = 1;\nSystem.out.println(i);", lang: "java", options: ["1", "2"], answer: "1" };
+    const html = await renderLesson("```quiz\n" + JSON.stringify(quiz) + "\n```");
+    expect(html).toContain('class="quiz-block"');
+    expect(html.match(FIGURES)).toHaveLength(1); // one highlighted figure, nested in the card
+    expect(html).toContain('data-language="java"');
+    expect(html).toContain("--shiki-token-keyword"); // `int` is coloured as a keyword
+    expect(JSON.parse(decodeAttr(html, "data-quiz")!).lang).toBe("java");
+  });
+
+  it("an `input` without a `lang` still renders, as plaintext", async () => {
+    const quiz = { prompt: "?", input: "a;\nb;", options: ["a", "b"], answer: "a" };
+    const html = await renderLesson("```quiz\n" + JSON.stringify(quiz) + "\n```");
+    expect(html).toContain('class="quiz-block"');
+    expect(html).toContain('data-language="plaintext"');
+  });
+
+  it("a `lang` with no `input` is an authoring error", async () => {
+    const html = await renderLesson('```quiz\n{"prompt": "?", "lang": "java", "options": ["a", "b"], "answer": "a"}\n```');
+    expect(html).toContain("Quiz ignored");
+    expect(html).not.toContain("quiz-block");
+  });
 });
 
 describe("mermaid fences → diagram placeholder", () => {

@@ -5,7 +5,7 @@
  * component (quizzes are ungraded prose furniture, not submissions).
  */
 import { render, h } from "preact";
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 interface Quiz {
   prompt: string;
@@ -56,16 +56,24 @@ export function hydrateQuizzes(root: ParentNode): number {
     const quiz = parseQuizAttr(element);
     if (!quiz) continue;
     const host = element as HTMLElement;
+    // render.ts nests the `input` snippet as a fence rehypePrettyCode already highlighted; lift it
+    // out before clearing the host, and hand it to the card to re-mount.
+    const snippet = host.querySelector("figure[data-rehype-pretty-code-figure], pre");
+    snippet?.remove();
     host.replaceChildren();
-    render(h(QuizCard, { quiz }), host);
+    render(h(QuizCard, { quiz, snippet }), host);
     count += 1;
   }
   return count;
 }
 
-function QuizCard({ quiz }: { quiz: Quiz }) {
+function QuizCard({ quiz, snippet }: { quiz: Quiz; snippet: Element | null }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [checked, setChecked] = useState(false);
+  const snippetHost = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (snippet && snippetHost.current) snippetHost.current.replaceChildren(snippet);
+  }, [snippet]);
 
   return (
     <div class="quiz not-prose">
@@ -75,10 +83,14 @@ function QuizCard({ quiz }: { quiz: Quiz }) {
         </span>
         <p class="quiz__prompt">{quiz.prompt}</p>
       </div>
-      {quiz.input != null && (
-        <pre class="quiz__input">
-          <code>{quiz.input}</code>
-        </pre>
+      {snippet ? (
+        <div class="quiz__input quiz__input--highlighted" ref={snippetHost} />
+      ) : (
+        quiz.input != null && (
+          <pre class="quiz__input">
+            <code>{quiz.input}</code>
+          </pre>
+        )
       )}
       <div class="quiz__options">
         {quiz.options.map((option, i) => {

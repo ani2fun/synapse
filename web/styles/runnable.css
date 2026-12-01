@@ -186,6 +186,9 @@
                padding: 0.5rem 0.75rem; font-size: 12.5px;
                font-family: var(--font-mono, ui-monospace, monospace);
                background: hsl(var(--muted) / 0.5); color: hsl(var(--foreground)); }
+/* A highlighted snippet is the book's dark code slab (markdown.css), so the muted panel steps aside. */
+.quiz__input--highlighted { padding: 0; background: none; overflow: visible; }
+.quiz__input--highlighted figure { margin: 0; }
 .quiz__options { display: flex; flex-direction: column; gap: 0.375rem; }
 .quiz__option { border-radius: 0.375rem; padding: 0.5rem 0.75rem; text-align: left;
                 font-size: 13.5px; transition: border-color 120ms ease, background 120ms ease;

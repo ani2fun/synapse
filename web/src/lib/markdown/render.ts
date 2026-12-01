@@ -578,9 +578,16 @@ export async function renderLesson(raw: string, opts: RenderOptions = {}): Promi
 
           // Quiz fences → one interactive card placeholder each; invalid JSON keeps the raw
           // fence visible under an authoring-error card, exactly like testcases.
+          //
+          // A quiz's `input` snippet is emitted as an ordinary code node INSIDE the placeholder,
+          // so rehypePrettyCode highlights it with the same theme as every other fence; the
+          // client lifts that highlighted figure into the card it mounts (Quiz.tsx).
           if (node.lang === "quiz") {
             const parsed = parseQuiz(node.value);
             if (parsed.quiz) {
+              const { input, lang } = parsed.quiz;
+              const snippet: Code | null =
+                input === undefined ? null : { type: "code", lang: lang ?? null, meta: null, value: input };
               return {
                 type: "element",
                 tagName: "div",
@@ -588,7 +595,7 @@ export async function renderLesson(raw: string, opts: RenderOptions = {}): Promi
                   className: ["quiz-block"],
                   "data-quiz": encodeURIComponent(JSON.stringify(parsed.quiz)),
                 },
-                children: [],
+                children: snippet ? [defaultHandlers.code(state, snippet)] : [],
               };
             }
             return [authoringError("Quiz ignored", parsed.error!), defaultHandlers.code(state, node)].flat();
