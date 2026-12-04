@@ -109,6 +109,25 @@
                    text-decoration-thickness: 1px;
                    text-decoration-color: color-mix(in srgb, var(--text-link) 40%, transparent); }
 .synapse-prose a:hover { text-decoration-color: currentColor; }
+/* An in-page link ("as in Section 3") jumps within the lesson, so it carries a small link icon
+   that sets it apart from a link to another page. The icon is a mask filled with currentColor,
+   so it follows the link colour in both themes; inline-block keeps it out of the underline.
+   GFM footnote links are in-page too, but they already read as superscript numbers. Icon:
+   Lucide "link" (ISC). */
+.synapse-prose a[href^="#"]:not([data-footnote-ref], [data-footnote-backref])::before {
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.2em;
+  vertical-align: -0.1em;
+  background-color: currentColor;
+  -webkit-mask: var(--synapse-icon-link) center / contain no-repeat;
+          mask: var(--synapse-icon-link) center / contain no-repeat;
+}
+.synapse-prose {
+  --synapse-icon-link: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
+}
 
 /* The dark code slab — shiki variable values verbatim from the oracle. A quiz card is
    `.not-prose`, so its highlighted `input` snippet (Quiz.tsx) opts back in by name. */
