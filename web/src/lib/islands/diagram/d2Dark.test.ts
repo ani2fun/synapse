@@ -41,6 +41,12 @@ describe("themeD2Svg", () => {
     expect(out).not.toContain('"transparent"]');
   });
 
+  it("softens the light theme's top-level container fill, and only in light mode", () => {
+    expect(out).toContain("svg.d2-svg .fill-B4{fill:#eef1ff}");
+    // Placed before the dark rules, which are more specific, so Dark Mauve still wins on dark.
+    expect(out.indexOf("svg.d2-svg .fill-B4")).toBeLessThan(out.indexOf("html.dark .d2-123"));
+  });
+
   it("is idempotent", () => {
     expect(themeD2Svg(out)).toBe(out);
   });

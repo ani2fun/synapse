@@ -22,6 +22,12 @@
 //
 // Colours that already read on dark (light strokes, white text) get no rule at all.
 //
+// One LIGHT-mode adjustment rides along: Flagship Terrastruct fills a top-level container with
+// its B4 (#A6B8F8), a saturated periwinkle that turned every unstyled group ("Shared-disk") into
+// the loudest thing on the page. `LIGHT_RULES` softens it to a pale lavender. Nested containers
+// (B5, B6) and leaf nodes are untouched, so children inside a group still read darker than it.
+// The rule is less specific than the `html.dark` ones, so Dark Mauve still wins on the dark page.
+//
 // Applied wherever an SVG enters the page: the SSR lookup, a board fetched from the renderer,
 // and the client's own engine. It is idempotent, so a figure that passes two of those (a cached
 // board re-served) is not rewritten twice.
@@ -29,6 +35,8 @@
 const MARK = "/* synapse-dark */";
 const DARK_MEDIA = "@media screen and (prefers-color-scheme:dark){";
 const SCOPE = "html.dark";
+/** Light-theme overrides: a top-level container's B4 fill, softened (see the header). */
+export const LIGHT_RULES = "svg.d2-svg .fill-B4{fill:#eef1ff}";
 
 type Role = "fill" | "text" | "stroke" | "arrow";
 
@@ -49,7 +57,7 @@ export function themeD2Svg(svg: string): string {
   const bodyEnd = matchingBrace(svg, bodyStart);
   if (bodyEnd === -1) return svg;
   const scoped = scopeRules(svg.slice(bodyStart, bodyEnd));
-  return svg.slice(0, start) + MARK + scoped + colorRules + svg.slice(bodyEnd + 1);
+  return svg.slice(0, start) + MARK + LIGHT_RULES + scoped + colorRules + svg.slice(bodyEnd + 1);
 }
 
 /** Index of the `}` that closes the block whose body starts at `from`, or -1. */
