@@ -110,7 +110,8 @@ for (const root of roots) {
 
       const compiled = await wasm.compile(source, { layout: "elk" });
       const reference = await wasm.render(compiled.diagram, {
-        themeID: 0,
+        themeID: 3,
+        darkThemeID: 200,
         pad: 20,
         noXMLTag: true,
         salt: `d2-${hash}`,

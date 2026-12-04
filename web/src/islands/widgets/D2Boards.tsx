@@ -46,6 +46,7 @@ import {
   rootTitleOf,
   startHistory,
 } from "../../lib/islands/diagram/boards";
+import { themeD2Svg } from "../../lib/islands/diagram/d2Dark";
 import * as log from "../../lib/log";
 import { watchNear } from "../workbench/lazy";
 
@@ -609,7 +610,7 @@ export function drawnProvider(manifest: BoardManifest): BoardProvider {
       const url = `/api/synapse/d2/${encodeURIComponent(manifest.source)}/${encodeURIComponent(board.slug)}`;
       const pending = fetch(url).then((response) => {
         if (!response.ok) throw new Error(`board ${board.slug} is not drawn`);
-        return response.text();
+        return response.text().then(themeD2Svg);
       });
       cache.set(id, pending);
       return pending;

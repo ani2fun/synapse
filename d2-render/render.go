@@ -2,15 +2,16 @@ package main
 
 // ── THE ENGINE ───────────────────────────────────────────────────────────────
 // d2 source → SVG, with the render contract of `web/src/lib/islands/diagram/d2.ts` reproduced
-// exactly: ELK layout, themeID 0, pad 20, no XML tag, and the caller's salt.
+// exactly: ELK layout, themeID 3 + darkThemeID 200, pad 20, no XML tag, and the caller's salt.
 //
 // Those constants are not preferences. The `/d2` editor previews with the wasm build of the same
 // engine, so a diagram an author tidies there and a diagram a reader sees must come out the same;
 // a different pad or theme makes the editor lie about what will ship.
 //
-// Always the light neutral theme, independent of the reader's page theme: authored diagrams
-// colour their nodes with a fixed light palette and never set a label colour, so a dark theme
-// paints light text on light fills.
+// Two themes in one SVG: Flagship Terrastruct (3) and Dark Mauve (200). d2 gates the dark one on
+// `prefers-color-scheme`; the web app's `themeD2Svg` (web/src/lib/islands/diagram/d2Dark.ts)
+// re-gates it on the page's `html.dark` and recolours the authors' literal light fills, so this
+// service ships d2's output untouched.
 
 import (
 	"context"
@@ -35,8 +36,9 @@ import (
 var engineLog = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
 const (
-	renderThemeID int64 = 0
-	renderPad     int64 = 20
+	renderThemeID     int64 = 3   // Flagship Terrastruct
+	renderDarkThemeID int64 = 200 // Dark Mauve
+	renderPad         int64 = 20
 )
 
 // engineMu serialises every compile and render.
@@ -57,12 +59,13 @@ var (
 )
 
 func renderOpts(salt string) *d2svg.RenderOpts {
-	theme, padding, noXML := renderThemeID, renderPad, true
+	theme, dark, padding, noXML := renderThemeID, renderDarkThemeID, renderPad, true
 	return &d2svg.RenderOpts{
-		ThemeID:  &theme,
-		Pad:      &padding,
-		NoXMLTag: &noXML, // embedding into HTML, not writing a file
-		Salt:     &salt,
+		ThemeID:     &theme,
+		DarkThemeID: &dark,
+		Pad:         &padding,
+		NoXMLTag:    &noXML, // embedding into HTML, not writing a file
+		Salt:        &salt,
 	}
 }
 

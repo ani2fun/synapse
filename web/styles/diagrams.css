@@ -1,7 +1,8 @@
 /* ─────────────────────────────────────────────────────────────────────────────
-   AUTHORED DIAGRAMS — mermaid + d2 cards and the shared zoom overlay. Authored
-   diagrams always render LIGHT (d2 themeID 0 · mermaid "default"): dark label text
-   on fixed light pastel fills — so a FIXED light card frames them on both themes.
+   AUTHORED DIAGRAMS — mermaid + d2 cards and the shared zoom overlay. Mermaid
+   always renders LIGHT ("default"), so its card is FIXED light on both themes.
+   d2 follows the page: Flagship Terrastruct on light, Dark Mauve under html.dark
+   (d2Dark.ts), and its card turns dark with it — see "d2 on the dark page" below.
    House rule: diagram chrome never sits ON the figure. The card and the overlay
    each carry a header bar above the paper, label left and actions right — the
    shape of a code card's tab bar.
@@ -59,6 +60,25 @@
   letter-spacing: normal;
   word-spacing: normal;
   font-size: inherit;
+}
+
+/* ── d2 on the dark page ──
+   A d2 figure carries the Dark Mauve palette behind html.dark (d2Dark.ts), so its paper turns
+   dark with it: the canvas colour is Dark Mauve's N7, which the SVG's own background rect also
+   paints, so the card and the figure read as one sheet. Matched two ways: by the d2 wrapper, so
+   the card is already dark while a client-drawn figure is still pending, and by `:has(svg.d2-svg)`
+   for the zoom overlay, which is mounted outside the wrapper. Mermaid keeps its light card.
+   The title lives in a <foreignObject> and takes Dark Mauve's N1, overriding the pinned dark ink
+   above — on this paper that ink would be invisible. */
+html.dark :is(.d2-block, .d2-slideshow, .d2-boards) .diagram__figure,
+html.dark .diagram__figure:has(svg.d2-svg) {
+  background: #1e1e2e;
+  border-color: hsl(var(--border));
+}
+html.dark .diagram-zoom--paper .diagram-zoom__zoomable:has(svg.d2-svg) { background: #1e1e2e; }
+html.dark :is(.diagram__figure, .diagram-zoom__figure):has(svg.d2-svg)
+  foreignObject :is(h1, h2, h3, h4, h5, h6, p, span, div, li, td, th, code, strong, b, em, i) {
+  color: #cdd6f4;
 }
 
 /* The shared modal-chrome pill — the teal icon+label button Enlarge, Edit and Close wear. */
@@ -143,7 +163,8 @@
                      gap: 0.5rem 0.75rem; padding: 0.5rem 0.75rem 0.5rem 1rem;
                      background: hsl(var(--muted)); border-bottom: 1px solid hsl(var(--border)); }
 .diagram-zoom__bar > .diagram__label { flex: 0 1 auto; max-width: 40ch; }
-/* The SVG zoom is always light paper — mermaid's transparent SVG needs the light backdrop. */
+/* The SVG zoom is light paper — mermaid's transparent SVG needs the light backdrop. A d2 figure
+   on the dark page gets Dark Mauve paper instead (see "d2 on the dark page"). */
 .diagram-zoom--paper .diagram-zoom__zoomable { background: #ffffff; }
 .diagram-zoom__zoomable { width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .diagram-zoom__viewport { position: relative; flex: 1; min-height: 0; overflow: hidden;

@@ -67,7 +67,7 @@ export function fnv1a(input) {
 
 /** The layout engine and render options — mirrors `renderD2Source`. */
 export const LAYOUT = "elk";
-export const renderOptions = (salt) => ({ themeID: 0, pad: 20, noXMLTag: true, salt });
+export const renderOptions = (salt) => ({ themeID: 3, darkThemeID: 200, pad: 20, noXMLTag: true, salt });
 /** The salt a diagram's FIRST occurrence gets — mirrors `d2Salt`. */
 export const saltFor = (source) => `d2-${fnv1a(source)}`;
 

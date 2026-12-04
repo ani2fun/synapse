@@ -18,6 +18,7 @@
 // a throughput tweak layered on top of it.
 
 import { type CompiledBoard, type WalkedBoard, boardsOf, saltForBoard } from "./boards";
+import { themeD2Svg } from "./d2Dark";
 import { fnv1a } from "../../hash";
 import * as log from "../../log";
 
@@ -33,13 +34,14 @@ type D2Instance = InstanceType<D2Module["D2"]>;
 export const LAYOUT = "elk";
 
 /**
- * Always the light neutral theme (themeID 0), independent of the reader's page theme: authored
- * diagrams color nodes with a fixed *light* pastel palette and never set a label text color, so
- * the theme default supplies it — a dark theme would paint light text on light fills and become
- * unreadable. Light-theme text reads on every fill; the SVG sits on a light "card" (diagrams.css).
+ * Two themes in one SVG: Flagship Terrastruct (3) for the light page, Dark Mauve (200) for the
+ * dark one. d2 gates the dark palette on the OS's `prefers-color-scheme`; `themeD2Svg` (d2Dark.ts)
+ * moves it under the page's own `html.dark` toggle and recolours the authors' literal pastel
+ * fills, dark text and slate arrows so they read on the dark card too.
  */
 export const d2RenderOptions = (salt: string) => ({
-  themeID: 0, // neutral default — dark text, reads on the authored light fills
+  themeID: 3, // Flagship Terrastruct
+  darkThemeID: 200, // Dark Mauve
   pad: 20,
   noXMLTag: true, // embedding into HTML, not writing a file
   salt,
@@ -118,7 +120,7 @@ export async function renderD2Source(source: string, salt: string): Promise<stri
       options: { layout: typeof LAYOUT },
     ) => Promise<{ diagram: Parameters<D2Instance["render"]>[0] }>;
     const result = await compile(source, { layout: LAYOUT });
-    return engine.render(result.diagram, d2RenderOptions(salt));
+    return themeD2Svg(await engine.render(result.diagram, d2RenderOptions(salt)));
   });
 }
 
@@ -154,10 +156,12 @@ export async function compileD2Boards(
  *  sit in one document without colliding on `<defs>` ids. */
 export async function renderD2Board(board: WalkedBoard, sourceHash: string): Promise<string> {
   const engine = await d2();
-  return enqueue(() =>
-    engine.render(
-      board.node as Parameters<D2Instance["render"]>[0],
-      d2RenderOptions(saltForBoard(sourceHash, board.id)),
+  return enqueue(async () =>
+    themeD2Svg(
+      await engine.render(
+        board.node as Parameters<D2Instance["render"]>[0],
+        d2RenderOptions(saltForBoard(sourceHash, board.id)),
+      ),
     ),
   );
 }

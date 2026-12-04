@@ -20,7 +20,7 @@ import (
 // cacheVersion salts every key with the render contract's generation. Change a pad, a theme or the
 // layout engine and every existing entry is wrong — bumping this retires them all at once, rather
 // than serving a mix of two contracts until someone clears a volume by hand.
-const cacheVersion = "v1"
+const cacheVersion = "v2" // v2: Flagship Terrastruct + Dark Mauve (v1: neutral theme 0)
 
 type diskCache struct {
 	dir   string

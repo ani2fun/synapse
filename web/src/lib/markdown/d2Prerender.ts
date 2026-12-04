@@ -20,6 +20,7 @@
 
 import { fnv1a } from "../hash";
 import { type BoardManifest, decodeManifest } from "../islands/diagram/boards";
+import { themeD2Svg } from "../islands/diagram/d2Dark";
 import * as log from "../log";
 
 /** A render that hangs must not hold a lesson open; the sidecar is in the same pod. Generous
@@ -99,7 +100,7 @@ async function drawFigure(source: string): Promise<string | null> {
     const svg = await response.text();
     // A proxy or error page answering in the sidecar's place must be a miss, not a figure made of
     // someone else's markup.
-    return svg.trimStart().startsWith("<svg") ? svg : null;
+    return svg.trimStart().startsWith("<svg") ? themeD2Svg(svg) : null;
   } catch {
     return null;
   } finally {
@@ -174,7 +175,7 @@ async function drawWalkthrough(source: string, meta: string): Promise<BoardSet |
     // a DIFFERENT diagram, confidently and with no error.
     if (decoded.source !== fnv1a(source)) return null;
     if (!rootSvg.trimStart().startsWith("<svg")) return null;
-    return { manifest: decoded, rootSvg };
+    return { manifest: decoded, rootSvg: themeD2Svg(rootSvg) };
   } catch {
     return null;
   } finally {
