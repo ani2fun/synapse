@@ -1,49 +1,88 @@
-// Reading-preferences tokens — the pure half. Five independent choices, each a small allow-list;
-// persisted as one `|`-joined string. Unknown tokens degrade per-field to the default (a bad
-// stored value must never break the reader).
+// Reading-preferences tokens — the pure half. Five independent choices: three numbers behind
+// sliders (font size, line height, column width) and two allow-lists (family, scrolling).
+// Persisted as one `|`-joined string. Unknown or out-of-range values degrade per-field to the
+// default (a bad stored value must never break the reader).
 //
 // This module is otherwise pure — no `localStorage`, no DOM — except for `applyToHtml`, folded
 // in here since the reflect-onto-`<html>` step is cheap enough not to need a separate file. The
-// editing UI that lets a reader change these is the reader menu's settings view
-// (`islands/reader/settings.ts`).
+// family table lives in `fonts.ts`. The editing UI that lets a reader change these is the reader
+// menu's settings view (`islands/reader/settings.ts`).
+
+import { DEFAULT_FONT, READER_FONTS, ensureFontLoaded, fontStack } from "./fonts";
 
 export interface Prefs {
-  size: string;
-  leading: string;
+  /** The lesson body's font size, in CSS pixels. */
+  size: number;
+  /** The lesson body's unitless line height. */
+  leading: number;
   family: string;
-  width: string;
+  /** The lesson column's maximum width, in rem. */
+  width: number;
   /** Whether an in-page jump (an outline row, a `#` link, scroll-to-top) animates. */
   scroll: string;
 }
 
+/** One slider-backed preference: its bounds, its step, its default, and the named values a reader
+ *  could save before the slider existed. The legacy table is a Map, not an object literal: a
+ *  stored `constructor` must not resolve. */
+export interface NumericPref {
+  min: number;
+  max: number;
+  step: number;
+  fallback: number;
+  legacy: ReadonlyMap<string, number>;
+}
+
+/** 14px is the smallest body text that stays comfortable; at 26px a narrow column still holds a
+ *  readable line. */
+export const SIZE: NumericPref = {
+  min: 14,
+  max: 26,
+  step: 1,
+  fallback: 18,
+  legacy: new Map([
+    ["sm", 16],
+    ["md", 18],
+    ["lg", 20],
+  ]),
+};
+
+/** Below 1.3 descenders meet the next line's ascenders; past 2.2 the eye loses the next line. */
+export const LEADING: NumericPref = {
+  min: 1.3,
+  max: 2.2,
+  step: 0.05,
+  fallback: 1.7,
+  legacy: new Map([
+    ["tight", 1.5],
+    ["normal", 1.7],
+    ["loose", 1.95],
+  ]),
+};
+
+/** 32rem holds about 55 characters a line, 72rem about 125 — the two ends of what still reads as
+ *  a column. A viewport narrower than the value caps the column anyway. */
+export const WIDTH: NumericPref = {
+  min: 32,
+  max: 72,
+  step: 1,
+  fallback: 46,
+  legacy: new Map([
+    ["narrow", 38],
+    ["standard", 46],
+    ["wide", 60],
+  ]),
+};
+
 export const DEFAULT_PREFS: Prefs = {
-  size: "md",
-  leading: "normal",
-  family: "sans",
-  width: "standard",
+  size: SIZE.fallback,
+  leading: LEADING.fallback,
+  family: DEFAULT_FONT,
+  width: WIDTH.fallback,
   scroll: "instant",
 };
 
-export const SIZES: [string, string][] = [
-  ["sm", "Small"],
-  ["md", "Medium"],
-  ["lg", "Large"],
-];
-export const LEADINGS: [string, string][] = [
-  ["tight", "Tight"],
-  ["normal", "Comfortable"],
-  ["loose", "Loose"],
-];
-export const FAMILIES: [string, string][] = [
-  ["serif", "Serif"],
-  ["sans", "Sans"],
-  ["mono", "Mono"],
-];
-export const WIDTHS: [string, string][] = [
-  ["narrow", "Narrow"],
-  ["standard", "Standard"],
-  ["wide", "Wide"],
-];
+export const FAMILIES: [string, string][] = READER_FONTS.map((f) => [f.token, f.label]);
 /** Instant is the default: a reader jumping between sections wants to be there, not to watch
  *  the page travel. */
 export const SCROLLS: [string, string][] = [
@@ -51,9 +90,37 @@ export const SCROLLS: [string, string][] = [
   ["smooth", "Smooth"],
 ];
 
+/** The three generic families a reader could save before the family list existed. */
+const LEGACY_FAMILIES = new Map([
+  ["sans", "noto-sans"],
+  ["serif", "georgia"],
+  ["mono", "jetbrains-mono"],
+]);
+
 function canonical(options: [string, string][], token: string, fallback: string): string {
   const found = options.find(([t]) => t === token);
   return found ? found[0] : fallback;
+}
+
+function decimals(step: number): number {
+  const text = String(step);
+  const dot = text.indexOf(".");
+  return dot < 0 ? 0 : text.length - dot - 1;
+}
+
+/** Snap to the slider's grid and hold inside its bounds. The `toFixed` round trip drops the
+ *  binary-fraction tail (`1.9500000000000002`) a decimal step leaves behind. */
+export function clampTo(pref: NumericPref, value: number): number {
+  const stepped = Math.round((value - pref.min) / pref.step) * pref.step + pref.min;
+  const held = Math.min(pref.max, Math.max(pref.min, stepped));
+  return Number(held.toFixed(decimals(pref.step)));
+}
+
+function parseNumber(pref: NumericPref, token: string): number {
+  const legacy = pref.legacy.get(token);
+  if (legacy !== undefined) return legacy;
+  if (!/^\d+(\.\d+)?$/.test(token)) return pref.fallback;
+  return clampTo(pref, Number(token));
 }
 
 /** Parse a stored `size|leading|family|width|scroll` string; anything malformed degrades per
@@ -66,10 +133,10 @@ export function parse(stored: string | null | undefined): Prefs {
   if (parts.length !== 4 && parts.length !== 5) return DEFAULT_PREFS;
   const [s, l, f, w, sc = DEFAULT_PREFS.scroll] = parts;
   return {
-    size: canonical(SIZES, s, DEFAULT_PREFS.size),
-    leading: canonical(LEADINGS, l, DEFAULT_PREFS.leading),
-    family: canonical(FAMILIES, f, DEFAULT_PREFS.family),
-    width: canonical(WIDTHS, w, DEFAULT_PREFS.width),
+    size: parseNumber(SIZE, s),
+    leading: parseNumber(LEADING, l),
+    family: canonical(FAMILIES, LEGACY_FAMILIES.get(f) ?? f, DEFAULT_PREFS.family),
+    width: parseNumber(WIDTH, w),
     scroll: canonical(SCROLLS, sc, DEFAULT_PREFS.scroll),
   };
 }
@@ -78,13 +145,21 @@ export function serialize(prefs: Prefs): string {
   return `${prefs.size}|${prefs.leading}|${prefs.family}|${prefs.width}|${prefs.scroll}`;
 }
 
-/** Reflect the five choices onto `<html data-reader-*>` — the stylesheet reads these attributes
- *  (`reader.css`'s `html[data-reader-size="…"] .synapse-prose`, etc). Set once on load, before
- *  the FAB itself mounts — a saved preference must apply even before the editing UI is ready. */
+/** Reflect the five choices onto `<html>` — the stylesheet reads these (`reader.css`'s
+ *  `html[data-reader-size] .synapse-prose`, etc). Size, leading, width and family travel as
+ *  custom properties (`--reader-*`) because their values are open-ended; the `data-reader-*`
+ *  attributes stay too, since `practice.css` outranks the size rule by matching the attribute's
+ *  presence. Set once on load, before the FAB itself mounts — a saved preference must apply even
+ *  before the editing UI is ready. */
 export function applyToHtml(prefs: Prefs, root: HTMLElement = document.documentElement): void {
-  root.setAttribute("data-reader-size", prefs.size);
-  root.setAttribute("data-reader-leading", prefs.leading);
+  root.setAttribute("data-reader-size", String(prefs.size));
+  root.style.setProperty("--reader-size", `${prefs.size / 16}rem`);
+  root.setAttribute("data-reader-leading", String(prefs.leading));
+  root.style.setProperty("--reader-leading", String(prefs.leading));
   root.setAttribute("data-reader-family", prefs.family);
-  root.setAttribute("data-reader-width", prefs.width);
+  root.style.setProperty("--reader-family", fontStack(prefs.family));
+  ensureFontLoaded(prefs.family, root.ownerDocument);
+  root.setAttribute("data-reader-width", String(prefs.width));
+  root.style.setProperty("--reader-width", `${prefs.width}rem`);
   root.setAttribute("data-reader-scroll", prefs.scroll);
 }

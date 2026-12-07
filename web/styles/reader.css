@@ -4,18 +4,14 @@
    ───────────────────────────────────────────────────────────────────────────── */
 
 /* ── reading preferences: the stylesheet half ──
-   The store reflects choices onto <html>; these selectors do the rest. */
-html[data-reader-size="sm"] .synapse-prose { font-size: 1rem; }
-html[data-reader-size="md"] .synapse-prose { font-size: 1.125rem; }
-html[data-reader-size="lg"] .synapse-prose { font-size: 1.25rem; }
+   The store reflects choices onto <html>; these selectors do the rest. Size, leading, width and
+   family are open-ended, so `prefs.ts` publishes their values as `--reader-*` properties. */
+html[data-reader-size] .synapse-prose { font-size: var(--reader-size, 1.125rem); }
 
-html[data-reader-leading="tight"] .synapse-prose { line-height: 1.5; }
-html[data-reader-leading="normal"] .synapse-prose { line-height: 1.7; }
-html[data-reader-leading="loose"] .synapse-prose { line-height: 1.95; }
+html[data-reader-leading] .synapse-prose { line-height: var(--reader-leading, 1.7); }
 
-html[data-reader-family="serif"] .synapse-prose { font-family: Georgia, "Times New Roman", serif; }
-html[data-reader-family="sans"] .synapse-prose { font-family: var(--font-read); }
-html[data-reader-family="mono"] .synapse-prose { font-family: "JetBrains Mono", ui-monospace, monospace; }
+/* The body face only: headings keep `--font-head`. */
+html[data-reader-family] .synapse-prose { font-family: var(--reader-family, var(--font-read)); }
 
 /* An in-page jump (outline row, `#` link, scroll-to-top) animates only when the reader asked for
    it, and never when the system asks for reduced motion. Absent the attribute, a jump is instant. */
@@ -30,9 +26,7 @@ html[data-reader-scroll="smooth"] { scroll-behavior: smooth; }
    the right. That is a second, independent source of the reported "space on the right" — the
    one that shows on a tablet or desktop rather than a phone. */
 .lesson { margin-inline: auto; }
-html[data-reader-width="narrow"] .lesson { max-width: 38rem; }
-html[data-reader-width="standard"] .lesson { max-width: 46rem; }
-html[data-reader-width="wide"] .lesson { max-width: 60rem; }
+html[data-reader-width] .lesson { max-width: var(--reader-width, 46rem); }
 
 /* Problem pages take the whole column — the workbench needs it (post-33). The width-pref
    selector above carries html[attr] specificity, so this override must outrank it. */
@@ -528,9 +522,29 @@ body.reader-menu-open .reader-scrolltop { opacity: 0; pointer-events: none; }
 .reader-settings__opt:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 1px; }
 .reader-settings__opt--active { background: hsl(var(--card)); color: hsl(var(--primary)); font-weight: 600;
                                 box-shadow: 0 1px 3px hsl(var(--foreground) / 0.2); }
-.reader-settings__opt--serif { font-family: Georgia, serif; }
-.reader-settings__opt--sans { font-family: system-ui, sans-serif; }
-.reader-settings__opt--mono { font-family: ui-monospace, monospace; }
+/* The family picker: too many faces for one pill row, so two columns of rounded cells, each
+   name drawn in its own face (the face is set inline from `fonts.ts`). */
+.reader-settings__seg--grid { display: grid; grid-template-columns: 1fr 1fr; border-radius: 14px; }
+.reader-settings__seg--grid .reader-settings__opt { min-width: 0; padding: 0.42rem 0.25rem; border-radius: 11px;
+                                                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Family and size sit together, closer than the other groups: one face, then how big it is. */
+.reader-settings__type { display: flex; flex-direction: column; gap: 0.55rem; }
+.reader-settings__label-row { display: flex; align-items: baseline; justify-content: space-between;
+                              margin-bottom: 0.3rem; }
+.reader-settings__label-row .reader-settings__label { margin-bottom: 0; }
+.reader-settings__value { font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600;
+                          color: hsl(var(--primary)); }
+.reader-settings__range-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.3rem 0.85rem;
+                              border-radius: 9999px; background: hsl(var(--foreground) / 0.07); }
+.reader-settings__range { flex: 1; min-width: 0; margin: 0; cursor: pointer; accent-color: hsl(var(--primary)); }
+.reader-settings__range:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 3px;
+                                        border-radius: 9999px; }
+/* The glyphs at either end of a track: a small and a large "A" for size, close and spread lines
+   for leading, short and long lines for width. */
+.reader-settings__end { flex: none; line-height: 1; font-weight: 600; color: hsl(var(--muted-foreground)); }
+.reader-settings__end--lo { font-size: 0.72rem; }
+.reader-settings__end--hi { font-size: 1.15rem; }
+.reader-settings__end--ic { width: 16px; height: 16px; }
 .reader-settings__reset { margin-top: 0.15rem; padding: 0.5rem 0; font-size: 0.8rem; border-radius: 9999px;
                           border: 1px solid hsl(var(--border)); background: transparent;
                           color: hsl(var(--muted-foreground)); cursor: pointer; }

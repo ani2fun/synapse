@@ -81,7 +81,7 @@ test("Search Book searches this book only, and the chip widens it to every book"
   await expect(page.locator('.cmdk__result[href*="/java/"]').first()).toBeVisible();
 });
 
-test("settings switch the theme and the reading size, and the header toggle agrees", async ({ page }) => {
+test("settings switch the theme, the type, the leading and the width, and the header toggle agrees", async ({ page }) => {
   await openMenu(page);
   await page.locator(".reader-menu [role=menuitem]", { hasText: "Themes & Settings" }).click();
   await expect(page.locator(".reader-settings__title")).toHaveText("Themes & Settings");
@@ -93,9 +93,56 @@ test("settings switch the theme and the reading size, and the header toggle agre
   await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
   await expect(page.locator("[data-theme-toggle]")).toHaveAttribute("aria-pressed", "false");
 
-  await page.locator(".reader-settings__opt", { hasText: "Large" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-reader-size", "lg");
-  await expect(page.locator(".reader-settings__opt", { hasText: "Large" })).toHaveAttribute("aria-pressed", "true");
+  // The size is a slider over 14–26px: End takes it to the largest, and the page follows.
+  const html = page.locator("html");
+  const prose = page.locator(".synapse-prose").first();
+  const readout = (slider: import("@playwright/test").Locator) =>
+    page.locator(".reader-settings__group", { has: slider }).locator(".reader-settings__value");
+  const size = page.getByRole("slider", { name: "Size", exact: true });
+  await expect(size).toHaveValue("18");
+  await size.focus();
+  await page.keyboard.press("End");
+  await expect(html).toHaveAttribute("data-reader-size", "26");
+  await expect(size).toHaveAttribute("aria-valuetext", "26 pixels");
+  await expect(readout(size)).toHaveText("26px");
+  await expect(prose).toHaveCSS("font-size", "26px");
+  await page.keyboard.press("ArrowLeft");
+  await expect(html).toHaveAttribute("data-reader-size", "25");
+
+  // Each family is a cell drawn in its own face; picking one sets the lesson body's face.
+  const literata = page.locator(".reader-settings__opt", { hasText: "Literata" });
+  await expect(literata).toHaveCSS("font-family", /^"?Literata"?,/);
+  await literata.click();
+  await expect(html).toHaveAttribute("data-reader-family", "literata");
+  await expect(literata).toHaveAttribute("aria-pressed", "true");
+  await expect(prose).toHaveCSS("font-family", /^"?Literata"?,/);
+  await expect(page.locator("link#reader-font-literata")).toHaveCount(1);
+
+  // Leading and width are sliders too: 1.30–2.20 and 32–72rem.
+  const leading = page.getByRole("slider", { name: "Leading", exact: true });
+  await expect(leading).toHaveValue("1.7");
+  await leading.focus();
+  await page.keyboard.press("End");
+  await expect(html).toHaveAttribute("data-reader-leading", "2.2");
+  await expect(readout(leading)).toHaveText("2.20");
+  await expect(prose).toHaveCSS("line-height", "55px"); // 25px × 2.2
+
+  const width = page.getByRole("slider", { name: "Width", exact: true });
+  await expect(width).toHaveValue("46");
+  await width.focus();
+  await page.keyboard.press("Home");
+  await expect(html).toHaveAttribute("data-reader-width", "32");
+  await expect(readout(width)).toHaveText("512px");
+  await expect(page.locator(".lesson").first()).toHaveCSS("max-width", "512px");
+
+  await page.locator(".reader-settings__reset").click();
+  await expect(html).toHaveAttribute("data-reader-size", "18");
+  await expect(html).toHaveAttribute("data-reader-family", "noto-sans");
+  await expect(html).toHaveAttribute("data-reader-leading", "1.7");
+  await expect(html).toHaveAttribute("data-reader-width", "46");
+  await expect(size).toHaveValue("18");
+  await expect(leading).toHaveValue("1.7");
+  await expect(width).toHaveValue("46");
 
   // Escape steps back to the menu before it closes the menu.
   await page.keyboard.press("Escape");
@@ -173,7 +220,8 @@ test("the scrubber re-measures its sections when a setting reflows the page", as
   await page.locator(".reader-menu [role=menuitem]", { hasText: "Themes & Settings" }).click();
   // Size, not width: at this viewport the column is already narrower than any width cap, so a
   // width change would reflow nothing. A larger face always does.
-  await page.locator(".reader-settings__opt", { hasText: "Large" }).click();
+  await page.getByRole("slider", { name: "Size", exact: true }).focus();
+  await page.keyboard.press("End");
 
   await expect
     .poll(() => ticks.evaluateAll((els) => els.map((el) => (el as HTMLElement).style.top)))
