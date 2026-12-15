@@ -92,6 +92,7 @@ SATELLITES='[
   {"id":"python-guide","root":"../synapse-content-github/python-guide","grouping":"programming-languages","order":6},
   {"id":"java-guide","root":"../synapse-content-github/java-guide","grouping":"programming-languages","order":1},
   {"id":"sql-guide","root":"../synapse-content-github/sql-guide","grouping":"programming-languages","order":5},
+  {"id":"from-bytes-to-backends","root":"../synapse-content-github/from-bytes-to-backends","order":5},
   {"id":"general","root":"../synapse-content-github/general","order":7},
   {"id":"learn-french","root":"../synapse-content-github/learn-french","order":10,"private":true,"readers":["ani2fun","tester","test1"]},
   {"id":"insight-earned","root":"../synapse-content-github/insight-earned","grouping":"study-notes","order":1,"private":true,"readers":["ani2fun","tester","test1"]}
