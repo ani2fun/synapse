@@ -327,6 +327,67 @@ async fn a_source_that_cannot_be_fetched_leaves_the_rest_of_the_library_serving(
     assert_eq!(row.last_sha, None);
 }
 
+/// A forge that is down for a minute must not leave its error on the row for days. The head has
+/// usually not moved when it comes back, so the recovery arrives as `Unchanged`, not as an archive.
+#[tokio::test]
+async fn an_unchanged_answer_clears_the_error_a_passing_outage_left() {
+    /// Serves the archive, except while `down`.
+    struct Flaky {
+        inner: FakeFetcher,
+        down: Mutex<bool>,
+    }
+
+    impl ContentFetcher for Flaky {
+        async fn fetch(&self, repo: &str, branch: &str, known: Option<&str>) -> Result<Fetched, FetchError> {
+            if *self.down.lock().unwrap() {
+                return Err(FetchError::Transport("503 Service Unavailable".to_owned()));
+            }
+            self.inner.fetch(repo, branch, known).await
+        }
+    }
+
+    let primary = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    seed_primary(primary.path());
+
+    let registry = Arc::new(FakeRegistry::with(record(&["programming-languages"])));
+    let archive = guide_archive("java", "---\ntitle: What Java Is\nsummary: s\n---\nBODY");
+    let fetcher = Arc::new(Flaky {
+        inner: FakeFetcher::new("abc1234", archive),
+        down: Mutex::new(false),
+    });
+    let sync = ContentSync::new(
+        Arc::clone(&registry),
+        Arc::clone(&fetcher),
+        ContentCache::new(cache.path()),
+        MountedSources::new(vec![SourceRoot::new(PRIMARY_SOURCE_ID, primary.path())]),
+        Placements::default(),
+        Audiences::default(),
+        MountOrder::pinned(
+            vec![SourceRoot::new(PRIMARY_SOURCE_ID, primary.path())],
+            Vec::new(),
+        ),
+    );
+    sync.tick().await;
+
+    *fetcher.down.lock().unwrap() = true;
+    sync.tick().await;
+    let row = registry.list().await.unwrap().into_iter().next().unwrap();
+    assert!(row.last_error.is_some(), "the outage must be recorded");
+
+    *fetcher.down.lock().unwrap() = false;
+    let landed = sync.tick().await;
+    let row = registry.list().await.unwrap().into_iter().next().unwrap();
+    assert_eq!(row.last_error, None, "the forge answered, so the error is over");
+    assert_eq!(row.last_sha.as_deref(), Some("abc1234"));
+    assert_eq!(landed, 0, "recovering is not new content");
+    assert_eq!(
+        *fetcher.inner.pulls.lock().unwrap(),
+        1,
+        "nothing to download again"
+    );
+}
+
 /// A rate limit is the one failure where retrying on the usual cadence makes things worse: each
 /// tick spends a request that cannot succeed, off the quota that is trying to refill. The clock is
 /// paused, so the five-minute window is stepped over rather than slept through.

@@ -145,7 +145,17 @@ impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
         };
 
         match self.fetcher.fetch(&source.repo, &source.branch, known).await {
-            Ok(Fetched::Unchanged) => false,
+            Ok(Fetched::Unchanged) => {
+                // Nothing new, but the forge answered, so an error left by an earlier tick is over.
+                // Without this a one-minute outage stays on the admin panel until the next push.
+                // Written only on recovery: a healthy source still costs no write per tick.
+                if let (Some(sha), Some(_)) = (known, &source.last_error) {
+                    tracing::info!(id = %source.id, repo = %source.repo, "content source recovered");
+                    self.record(&source.id, &SyncOutcome::Landed(sha.to_owned()))
+                        .await;
+                }
+                false
+            }
             Ok(Fetched::Archive { sha, archive }) => match self.unpack(&source.id, &sha, archive).await {
                 Ok(_) => {
                     tracing::info!(id = %source.id, repo = %source.repo, %sha, "content source updated");
