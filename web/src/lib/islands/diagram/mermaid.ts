@@ -23,6 +23,28 @@ type Mermaid = typeof import("mermaid").default;
 // across every diagram on a page and across theme re-renders.
 let idSeq = 0;
 
+/** The one family every label is measured AND painted in — see `mermaid()` below. */
+const LABEL_FONT = "var(--font-sans)";
+
+/** The longest a diagram waits for its font before drawing in the fallback. */
+const FONT_WAIT_MS = 2000;
+
+/**
+ * Resolves once the faces `src` needs have loaded.
+ *
+ * The web font arrives with `display=swap`, so a label measured before it lands is sized for the
+ * fallback and clips when the real face swaps in. Passing `src` matters: Google serves the family
+ * in unicode-range subsets, and only the ones this text uses are fetched. Never rejects, and gives
+ * up after `FONT_WAIT_MS` — a blocked font host must not cost the reader the diagram.
+ */
+async function labelFontReady(src: string): Promise<void> {
+  const family = getComputedStyle(document.documentElement).getPropertyValue("--font-sans").trim();
+  if (family === "") return;
+  const faces = ["400", "700"].map((weight) => document.fonts.load(`${weight} 16px ${family}`, src));
+  const timeout = new Promise((resolve) => setTimeout(resolve, FONT_WAIT_MS));
+  await Promise.race([Promise.allSettled(faces), timeout]);
+}
+
 /**
  * The module + its global config, set up once.
  *
@@ -36,8 +58,14 @@ let idSeq = 0;
  * would paint light text on those light fills and become unreadable. `"default"`
  * text is dark and reads on every fill; the SVG then sits on a light "card"
  * (diagrams.css). `securityLevel: "strict"` is safe here even though the content
- * is first-party — it costs nothing and hardens the island; `fontFamily: "inherit"`
- * keeps diagram labels in the reader's type.
+ * is first-party — it costs nothing and hardens the island.
+ *
+ * The font is pinned to the site's own sans, NOT the reader's chosen family. mermaid sizes every
+ * label box in a working node under <body>, where the reader's family does not apply (reader.css
+ * scopes it to `.synapse-prose`), and the box never grows afterwards. Under `"inherit"` the label
+ * was measured in Noto Sans and painted in, say, JetBrains Mono, which clipped the end of every
+ * line and dropped the last line of wrapped labels. A pinned family measures and paints the same
+ * wherever the SVG lands, and stays right when the reader switches family after the drawing.
  */
 let engine: Promise<Mermaid> | null = null;
 
@@ -48,7 +76,7 @@ function mermaid(): Promise<Mermaid> {
         startOnLoad: false,
         securityLevel: "strict",
         theme: "default",
-        fontFamily: "inherit",
+        fontFamily: LABEL_FONT,
         // We render our OWN error card (MermaidCard, with the raw source to fix), so mermaid's
         // "Syntax error in text" bomb graphic is duplicate output — and it is emitted in the
         // wrong place. render() is called without a container, so mermaid appends its working
@@ -75,7 +103,7 @@ function mermaid(): Promise<Mermaid> {
  * rejection into a sentence and a line.
  */
 export async function renderMermaidToSvg(src: string): Promise<string> {
-  const engine = await mermaid();
+  const [engine] = await Promise.all([mermaid(), labelFontReady(src)]);
   idSeq += 1;
   const id = `synapse-mermaid-${idSeq}`;
   try {
