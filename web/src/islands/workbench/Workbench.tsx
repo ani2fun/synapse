@@ -167,7 +167,7 @@ export function Workbench({
     }
     wantsEditor.current = true;
     if (tests) tests.ranCase.set(tests.activeCase.get());
-    activeStore.launch(variant.language, stdin(), variant.harness);
+    activeStore.launch(variant.language, stdin(), variant.harness, spec != null);
   };
   // The verdict recorder (the Rust Effect): a store subscription that reacts to a NEW runId
   // reaching done, judges against ranCase, and badges the chip.

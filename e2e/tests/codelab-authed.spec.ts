@@ -120,6 +120,27 @@ test.describe("signed-in /code — the lab behind the gate", () => {
     await expect.poll(() => fresh.evaluate(() => location.hash)).toBe("");
   });
 
+  test("the input help shows an example in the tab's own language", async ({ page }) => {
+    await page.goto(LAB);
+    await expect(editorLines(page)).toContainText("greet", { timeout: 30_000 });
+    const help = page.locator("[data-codelab-input-help]");
+
+    await page.locator('button[aria-label="How to read input"]').click();
+    await expect(help).toContainText("name = input()");
+    // Nothing of it may hang outside the pane, which clips.
+    const pane = (await page.locator(".clab__io").boundingBox())!;
+    const box = (await help.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(pane.x);
+    expect(box.y + box.height).toBeLessThanOrEqual(pane.y + pane.height);
+    await page.keyboard.press("Escape");
+    await expect(help).toHaveCount(0);
+
+    await page.locator(".clab-lang").click();
+    await page.locator(".clab-menu__item").filter({ hasText: /^Java$/ }).click();
+    await page.locator('button[aria-label="How to read input"]').click();
+    await expect(help).toContainText("new Scanner(System.in)");
+  });
+
   test("Run hands Input to the program and shows what it printed", async ({ page }) => {
     await page.goto(LAB);
     await expect(editorLines(page)).toContainText("greet", { timeout: 30_000 });
@@ -134,5 +155,84 @@ test.describe("signed-in /code — the lab behind the gate", () => {
     const output = page.locator("[data-codelab-output]");
     await expect(output.locator('[data-codelab-status="Accepted"]')).toBeVisible({ timeout: 60_000 });
     await expect(output).toContainText("hi lab");
+  });
+
+  test("uncommenting the starter's input block echoes the Input box", async ({ page }) => {
+    await page.goto(LAB);
+    await expect(editorLines(page)).toContainText("Read the Input box", { timeout: 30_000 });
+
+    // The block is the starter's last two lines, above the file's final newline. `Control`, not
+    // `ControlOrMeta`: Monaco picks its keymap from the user agent, and Playwright's Desktop
+    // Chrome says Windows on every host.
+    await editorLines(page).click();
+    await page.keyboard.press("ControlOrMeta+End");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Control+/");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Control+/");
+    await page.locator("#clab-stdin").fill("Hello from Input");
+
+    await page.locator(".clab-run").click();
+    const output = page.locator("[data-codelab-output]");
+    await expect(output.locator('[data-codelab-status="Accepted"]')).toBeVisible({ timeout: 60_000 });
+    await expect(output).toContainText("You typed: Hello from Input");
+  });
+
+  test("a type, a variable and a method each have a colour of their own", async ({ page }) => {
+    await page.goto(LAB);
+    await page.locator(".clab-lang").click();
+    await page.locator(".clab-menu__item").filter({ hasText: /^Java$/ }).click();
+    await expect(editorLines(page)).toContainText("public class Main", { timeout: 30_000 });
+
+    const colourOf = (word: string) =>
+      editorLines(page)
+        .locator("span > span", { hasText: new RegExp(`^\\s*${word}\\s*$`) })
+        .first()
+        .evaluate((span) => getComputedStyle(span).color);
+    // Polled: the grammar loads after the text is on screen.
+    await expect.poll(async () => new Set(await Promise.all(["String", "args", "println", "public"].map(colourOf))).size).toBe(4);
+  });
+
+  test("SQL shows each result as a table, on a pane with no Input", async ({ page }) => {
+    await page.goto(LAB);
+    await expect(page.locator(".clab-io--in")).toBeVisible();
+    await page.locator("#clab-stdin").fill("kept");
+    await page.locator(".clab-lang").click();
+    await page.locator(".clab-menu__item").filter({ hasText: /^SQL$/ }).click();
+    await expect(editorLines(page)).toContainText("CREATE TABLE author", { timeout: 30_000 });
+    await expect(page.locator(".clab-io--in")).toHaveCount(0);
+
+    await page.locator(".clab-run").click();
+    const tables = page.locator("[data-codelab-output] table");
+    await expect(tables).toHaveCount(2, { timeout: 60_000 });
+    await expect(tables.first().locator("th")).toHaveText(["id", "name", "born"]);
+    await expect(tables.first().locator("tbody tr")).toHaveCount(3);
+    await expect(tables.first().locator(".sql-result__null")).toHaveText("NULL");
+    const download = page.waitForEvent("download");
+    await page.locator('button[aria-label="Download output"]').click();
+    expect((await download).suggestedFilename()).toBe("output.csv");
+
+    // A bad statement after a good one: the table stays, and the error names the reader's line.
+    await editorLines(page).click();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.insertText("SELECT 1 AS one;\nSELEC 2;");
+    await page.locator(".clab-run").click();
+    await expect(page.locator(".clab-out__stream--err")).toContainText("near line 2", { timeout: 60_000 });
+    await expect(tables).toHaveCount(1);
+
+    // The Input box is back, with its text, for a language that reads it.
+    await page.locator(".clab-lang").click();
+    await page.locator(".clab-menu__item").filter({ hasText: /^Python$/ }).click();
+    await expect(page.locator("#clab-stdin")).toHaveValue("kept");
+  });
+
+  test("a SQL block in a lesson shows its result as a table too", async ({ page }) => {
+    await page.goto("/synapse/learn/smoke/structures/arrays");
+    const block = page.locator(".runnable").first();
+    await block.scrollIntoViewIfNeeded();
+    await block.locator(".runnable__run").click();
+    const table = block.locator("[data-sql-result] table");
+    await expect(table.locator("th")).toHaveText(["position", "value"], { timeout: 60_000 });
+    await expect(table.locator("td")).toHaveText(["0", "first", "1", "NULL"]);
   });
 });

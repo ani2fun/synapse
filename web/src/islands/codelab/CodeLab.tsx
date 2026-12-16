@@ -5,7 +5,7 @@
  * It is a page of its own rather than the reader's workbench: the workbench carries a lesson's
  * chrome (tests, verdicts, the Edit lock), and the lab wants a different set — tabs, a language
  * menu, editor settings, files. Underneath it is the same layer the workbench uses: the Monaco
- * wrapper, `POST /api/run`, and the out-of-input reading in `lib/execution/judge`.
+ * wrapper, `POST /api/run`, SQL read back as tables, and the out-of-input reading in `lib/execution/judge`.
  *
  * ONE Monaco serves every tab. Switching swaps the buffer and the language in place, which keeps
  * a single lazy chunk and a single editor in memory; the cost is that undo history does not
@@ -21,7 +21,7 @@
 import { h, render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
-import { run as runCode } from "../../lib/api/client";
+import { runShown } from "../../lib/execution/sqlTables";
 import * as log from "../../lib/log";
 import { mountCodeLabEditor } from "../../lib/islands/editor/loader";
 import type { EditorHandle } from "../../lib/islands/editor/monaco";
@@ -41,8 +41,10 @@ import { LabSplit, useLabSplitter } from "../labshell/splitter";
 import { THEME_CHANGED } from "../workbench/contracts";
 import { downloadText, fileNameFor, pickTextFile } from "./files";
 import { CLEAR, COPY, CROSS, DOWNLOAD, EXPAND, FORMAT, PLAY, PLUS, RESET, SHRINK, TICK, UPLOAD } from "./icons";
+import { takesInput } from "./inputHelp";
+import { InputHelpPopover } from "./InputHelpPopover";
 import { LanguageMenu } from "./LanguageMenu";
-import { Output, outputText, type RunState } from "./Output";
+import { Output, outputFileName, outputText, type RunState } from "./Output";
 import { parseSettings, type LabSettings } from "./settings";
 import { SettingsPopover } from "./SettingsPopover";
 import { decodeShare, encodeShare, LONG_URL, SHARE_PREFIX } from "./share";
@@ -176,7 +178,7 @@ export function CodeLab() {
     setRunState({ kind: "running", language: tab.language });
     log.info(`code lab: run ${tab.language} (${source.length} chars, ${stdinRef.current.length} of input)`);
     try {
-      const result = await runCode({ language: tab.language, source, stdin: stdinRef.current });
+      const result = await runShown({ language: tab.language, source, stdin: stdinRef.current });
       log.info(`code lab: ${tab.language} run finished: ${result.status}`);
       setRunState({ kind: "done", result, language: tab.language });
     } catch (error) {
@@ -443,33 +445,43 @@ export function CodeLab() {
         <LabSplit label="Resize the editor" onPointerDown={columns.startDrag} />
 
         <section class="lab-pane lab-pane--r clab__io" ref={rows.panes}>
-          <div class="clab-io clab-io--in" style={{ height: `${rows.leftPct}%` }}>
-            <div class="pane-hd">
-              <label class="pane-hd__eyebrow" for="clab-stdin">
-                Input
-              </label>
-              <span class="pane-hd__sp"></span>
-              <button type="button" class="pane-hd__btn" aria-label="Load input from a file" title="Load input from a file" onClick={() => void openInput()}>
-                {UPLOAD}
-              </button>
-              <button type="button" class="pane-hd__btn" aria-label="Copy input" title="Copy input" onClick={() => void copyText(stdin).then((ok) => say(ok ? "Input copied." : "The clipboard is not available here."))}>
-                {COPY}
-              </button>
-              <button type="button" class="pane-hd__btn" aria-label="Clear input" title="Clear input" onClick={() => setStdin("")}>
-                {CLEAR}
-              </button>
-            </div>
-            <textarea
-              id="clab-stdin"
-              class="clab-io__stdin"
-              placeholder="Enter input..."
-              spellcheck={false}
-              value={stdin}
-              onInput={(event) => setStdin((event.target as HTMLTextAreaElement).value)}
-            ></textarea>
-          </div>
+          {/* A SQL program cannot read the box, so its output takes the whole pane. The text is
+              page state and is there again on the next tab that can use it. */}
+          {takesInput(tab.language) && (
+            <>
+              <div class="clab-io clab-io--in" style={{ height: `${rows.leftPct}%` }}>
+                <div class="pane-hd">
+                  <label class="pane-hd__eyebrow" for="clab-stdin">
+                    Input
+                  </label>
+                  <span class="pane-hd__sp"></span>
+                  <InputHelpPopover
+                    language={tab.language}
+                    onCopy={(code) => void copyText(code).then((ok) => say(ok ? "Example copied." : "The clipboard is not available here."))}
+                  />
+                  <button type="button" class="pane-hd__btn" aria-label="Load input from a file" title="Load input from a file" onClick={() => void openInput()}>
+                    {UPLOAD}
+                  </button>
+                  <button type="button" class="pane-hd__btn" aria-label="Copy input" title="Copy input" onClick={() => void copyText(stdin).then((ok) => say(ok ? "Input copied." : "The clipboard is not available here."))}>
+                    {COPY}
+                  </button>
+                  <button type="button" class="pane-hd__btn" aria-label="Clear input" title="Clear input" onClick={() => setStdin("")}>
+                    {CLEAR}
+                  </button>
+                </div>
+                <textarea
+                  id="clab-stdin"
+                  class="clab-io__stdin"
+                  placeholder="Enter input..."
+                  spellcheck={false}
+                  value={stdin}
+                  onInput={(event) => setStdin((event.target as HTMLTextAreaElement).value)}
+                ></textarea>
+              </div>
 
-          <LabSplit label="Resize the input" onPointerDown={rows.startDrag} axis="y" />
+              <LabSplit label="Resize the input" onPointerDown={rows.startDrag} axis="y" />
+            </>
+          )}
 
           <div class="clab-io clab-io--out">
             <div class="pane-hd">
@@ -481,7 +493,7 @@ export function CodeLab() {
                 aria-label="Download output"
                 title="Download output"
                 disabled={outputText(runState) === ""}
-                onClick={() => downloadText("output.txt", outputText(runState))}
+                onClick={() => downloadText(outputFileName(runState), outputText(runState))}
               >
                 {DOWNLOAD}
               </button>

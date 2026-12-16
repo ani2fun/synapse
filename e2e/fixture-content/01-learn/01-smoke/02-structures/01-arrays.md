@@ -43,3 +43,11 @@ The trade is the whole story of the structure, and it is why other structures ex
 The trade is the whole story of the structure, and it is why other structures exist at all. A linked list gives up the arithmetic to make insertion cheap; a dynamic array keeps the arithmetic and amortises the copying. Choosing between them is choosing which cost to pay.
 
 The trade is the whole story of the structure, and it is why other structures exist at all. A linked list gives up the arithmetic to make insertion cheap; a dynamic array keeps the arithmetic and amortises the copying. Choosing between them is choosing which cost to pay.
+
+A database keeps the same trade one level up: rows sit in pages, and a query reads them back as a table.
+
+```sql run
+CREATE TABLE cell (position INTEGER, value TEXT);
+INSERT INTO cell VALUES (0, 'first'), (1, NULL);
+SELECT * FROM cell ORDER BY position;
+```

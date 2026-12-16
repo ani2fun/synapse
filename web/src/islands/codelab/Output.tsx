@@ -9,17 +9,18 @@
  * names `EOFError`, which sends a reader hunting through their code, when the fix is a line in the
  * Input box. So it reads as waiting, quotes the question, and points there.
  */
-import type { RunResult } from "../../lib/api/client";
 import { pendingPrompt, ranOutOfInput } from "../../lib/execution/judge";
+import type { ShownResult } from "../../lib/execution/sqlTables";
+import { SqlResult } from "../workbench/SqlResult";
 import { TERMINAL } from "./icons";
 
 export type RunState =
   | { readonly kind: "idle" }
   | { readonly kind: "running"; readonly language: string }
-  | { readonly kind: "done"; readonly result: RunResult; readonly language: string }
+  | { readonly kind: "done"; readonly result: ShownResult; readonly language: string }
   | { readonly kind: "failed"; readonly message: string };
 
-const STATUS_LABEL: Record<RunResult["status"], string> = {
+const STATUS_LABEL: Record<ShownResult["status"], string> = {
   Accepted: "Finished",
   CompileError: "Compile error",
   RuntimeError: "Runtime error",
@@ -31,11 +32,19 @@ const STATUS_LABEL: Record<RunResult["status"], string> = {
 export function outputText(state: RunState): string {
   if (state.kind === "failed") return state.message;
   if (state.kind !== "done") return "";
-  const { compileOutput, stdout, stderr } = state.result;
+  const { compileOutput, stdout, stderr, sections } = state.result;
+  // SQL's stdout is CSV, and an error message in the middle of one spoils it as a file.
+  if (sections != null && sections.length > 0) return stdout;
   return [compileOutput, stdout, stderr].filter((part) => part.trim() !== "").join("\n");
 }
 
-function meta(result: RunResult): string {
+/** What the download is saved as: `.csv` only when every section really is a table. */
+export function outputFileName(state: RunState): string {
+  const sections = state.kind === "done" ? (state.result.sections ?? []) : [];
+  return sections.length > 0 && sections.every((section) => section.kind === "table") ? "output.csv" : "output.txt";
+}
+
+function meta(result: ShownResult): string {
   const parts: string[] = [];
   if (result.timeSeconds != null) parts.push(`${result.timeSeconds.toFixed(2)} s`);
   if (result.memoryKb != null) parts.push(`${(result.memoryKb / 1024).toFixed(1)} MB`);
@@ -85,7 +94,7 @@ export function Output({ state }: { state: RunState }) {
   const waiting = result.status !== "Accepted" && ranOutOfInput(result);
   const badge = waiting ? "wait" : result.status === "Accepted" ? "ok" : "fail";
   const prompt = waiting ? pendingPrompt(result.stdout) : null;
-  const silent = result.stdout === "" && result.stderr.trim() === "" && result.compileOutput.trim() === "";
+  const silent = result.stdout === "" && result.stderr.trim() === "" && result.compileOutput.trim() === "" && result.sections == null;
 
   return (
     <div class="clab-out__body" aria-live="polite" data-codelab-status={result.status}>
@@ -102,7 +111,11 @@ export function Output({ state }: { state: RunState }) {
         </p>
       )}
       <Stream label="Compiler" text={result.compileOutput} tone="err" />
-      <Stream label="Output" text={result.stdout} />
+      {result.sections != null ? (
+        <SqlResult result={result} sections={result.sections} />
+      ) : (
+        <Stream label="Output" text={result.stdout} />
+      )}
       {waiting ? (
         result.stderr.trim() !== "" && (
           <details class="runnable__details">

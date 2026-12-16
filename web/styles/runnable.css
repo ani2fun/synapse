@@ -121,6 +121,30 @@
                   color: var(--text-secondary); border-left: 2px solid hsl(var(--primary) / 0.5);
                   padding-left: 0.55rem; }
 
+/* ── SQL results (islands/workbench/SqlResult) ──
+   Every rule carries two classes, to outrank `.synapse-prose table` and its cells inside a lesson.
+   The table scrolls in its own box, so the header row stays in view; borders are `separate`
+   because a collapsed border does not travel with a sticky cell. */
+.sql-result { margin: 0.5rem 0 0.9rem; }
+.sql-result .sql-result__scroll { width: fit-content; max-width: 100%;
+                                  max-height: min(26rem, 60vh); overflow: auto;
+                                  border: 1px solid hsl(var(--border)); border-radius: 0.5rem;
+                                  background: hsl(var(--card)); }
+.sql-result .sql-result__scroll:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 1px; }
+.sql-result .sql-result__table { display: table; width: auto; max-width: none; margin: 0; overflow: visible;
+                                 border-collapse: separate; border-spacing: 0; line-height: 1.45;
+                                 font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; }
+.sql-result .sql-result__table th,
+.sql-result .sql-result__table td { padding: 0.35rem 0.75rem; border: 0; text-align: left; white-space: pre;
+                                    border-bottom: 1px solid hsl(var(--border) / 0.6);
+                                    color: var(--text-primary); }
+.sql-result .sql-result__table th { position: sticky; top: 0; background: hsl(var(--muted)); font-weight: 600; }
+.sql-result .sql-result__table tbody tr:last-child td { border-bottom: 0; }
+.sql-result .sql-result__table tbody tr:hover td { background: hsl(var(--primary) / 0.06); }
+.sql-result .sql-result__table .sql-result__num { text-align: right; font-variant-numeric: tabular-nums; }
+.sql-result__null { font-style: italic; color: var(--text-muted); }
+.sql-result__count { margin-top: 0.3rem; font-size: 0.72rem; color: hsl(var(--muted-foreground)); }
+
 /* ── the tests panel (step 15) ── */
 .wb__tests { padding: 0.75rem 1rem; border-top: 1px solid hsl(var(--border)); background: hsl(var(--muted) / 0.5); }
 .wb__chips { display: flex; gap: 0.4rem; margin-bottom: 0.6rem; flex-wrap: wrap; }

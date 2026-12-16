@@ -54,63 +54,142 @@ export function languageForFile(name: string): string | null {
   return LAB_LANGUAGES.find((info) => info.extension === ext)?.id ?? null;
 }
 
+/**
+ * Each starter ends in a commented block that echoes the Input box. Uncommenting it, and nothing
+ * else, must give a program that compiles, so whatever the block needs from the top of the file is
+ * already there: an unused import is legal in Java, and Go, which refuses one, gets a
+ * package-level reader that uses its imports. SQL has no block, since its programs take no input.
+ */
 const STARTERS: Record<string, string> = {
   python: `def greet(name: str) -> str:
     return f"Hello, {name}!"
 
 
 print(greet("World"))
+
+# Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+# line = input()
+# print("You typed:", line)
 `,
-  java: `public class Main {
+  java: `import java.util.Scanner;
+
+public class Main {
     public static void main(String[] args) {
         System.out.println("Hello, World!");
+
+        // Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+        // Scanner sc = new Scanner(System.in);
+        // String line = sc.nextLine();
+        // System.out.println("You typed: " + line);
     }
 }
 `,
   scala: `@main def hello(): Unit =
   println("Hello, World!")
+
+  // Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+  // val line = scala.io.StdIn.readLine()
+  // println(s"You typed: $line")
 `,
   c: `#include <stdio.h>
 
 int main(void) {
     printf("Hello, World!\\n");
+
+    // Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+    // char line[256] = "";
+    // scanf("%255[^\\n]", line);
+    // printf("You typed: %s\\n", line);
+
     return 0;
 }
 `,
   cpp: `#include <iostream>
+#include <string>
 
 int main() {
     std::cout << "Hello, World!" << std::endl;
+
+    // Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+    // std::string line;
+    // std::getline(std::cin, line);
+    // std::cout << "You typed: " << line << std::endl;
+
     return 0;
 }
 `,
   go: `package main
 
-import "fmt"
+import (
+	"bufio"
+	"fmt"
+	"os"
+)
+
+var input = bufio.NewScanner(os.Stdin)
 
 func main() {
 	fmt.Println("Hello, World!")
+
+	// Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+	// input.Scan()
+	// fmt.Println("You typed:", input.Text())
 }
 `,
   rust: `fn main() {
     println!("Hello, World!");
+
+    // Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+    // let mut line = String::new();
+    // std::io::stdin().read_line(&mut line).unwrap();
+    // println!("You typed: {}", line.trim_end());
 }
 `,
   kotlin: `fun main() {
     println("Hello, World!")
+
+    // Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+    // val line = readln()
+    // println("You typed: $line")
 }
 `,
   typescript: `const greet = (name: string): string => \`Hello, \${name}!\`;
 
 console.log(greet("World"));
+
+// Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+// import { readFileSync } from "node:fs";
+// const input: string = readFileSync(0, "utf8");
+// console.log("You typed:", input);
 `,
   javascript: `const greet = (name) => \`Hello, \${name}!\`;
 
 console.log(greet("World"));
+
+// Read the Input box: uncomment these lines (⌘/ or Ctrl+/)
+// const { readFileSync } = require("node:fs");
+// const input = readFileSync(0, "utf8");
+// console.log("You typed:", input);
 `,
-  sql: `CREATE TABLE greeting (message TEXT);
-INSERT INTO greeting VALUES ('Hello, World!');
-SELECT message FROM greeting;
+  sql: `CREATE TABLE author (id INTEGER PRIMARY KEY, name TEXT, born INTEGER);
+CREATE TABLE book (title TEXT, author_id INTEGER, year INTEGER);
+
+INSERT INTO author VALUES
+  (1, 'Ursula K. Le Guin', 1929),
+  (2, 'Octavia E. Butler', 1947),
+  (3, 'Homer', NULL);
+INSERT INTO book VALUES
+  ('A Wizard of Earthsea', 1, 1968),
+  ('The Dispossessed', 1, 1974),
+  ('Kindred', 2, 1979);
+
+-- Each SELECT shows one table.
+SELECT * FROM author;
+
+SELECT author.name, book.title, book.year
+FROM author
+LEFT JOIN book ON book.author_id = author.id
+ORDER BY author.name, book.year;
 `,
 };
 

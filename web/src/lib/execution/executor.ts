@@ -7,9 +7,7 @@
 // matching this codebase's other pure-logic modules (`catalog/progress.ts`, `catalog/prefs.ts`),
 // where state is plain data and behaviour is free functions over it.
 
-import type { components } from "../api/schema.gen";
-
-type RunResult = components["schemas"]["RunResult"];
+import type { ShownResult } from "./sqlTables";
 
 export type RunState = "idle" | "running" | "done";
 
@@ -33,7 +31,7 @@ function nextHandle(handle: RunHandle): RunHandle {
 export interface ExecutorState {
   code: string;
   runState: RunState;
-  result: RunResult | null;
+  result: ShownResult | null;
   error: string | null;
   runId: RunHandle;
 }
@@ -88,7 +86,7 @@ export function cancel(state: ExecutorState): ExecutorState {
 }
 
 /** Apply a result — only if it belongs to the CURRENT run. */
-export function completed(state: ExecutorState, handle: RunHandle, result: RunResult): ExecutorState {
+export function completed(state: ExecutorState, handle: RunHandle, result: ShownResult): ExecutorState {
   if (state.runId !== handle) return state;
   return {
     ...state,

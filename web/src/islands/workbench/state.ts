@@ -11,6 +11,7 @@ import type { Harness } from "../../lib/execution/harness";
 import type { TestCase, TestSpec } from "../../lib/execution/judge";
 import { seedValues } from "../../lib/execution/blocks";
 import type { Verdict } from "../../lib/execution/judge";
+import { runShown } from "../../lib/execution/sqlTables";
 import * as log from "../../lib/log";
 import { Store } from "../../lib/store";
 
@@ -28,8 +29,11 @@ export class BlockStore {
    * applied through the FSM's handle check, so a stale response after a re-launch is a no-op —
    * the semantics the executor tests pin. A problem block's buffer is only its `class Solution`;
    * `harness` puts it back into the complete program the sandbox runs.
+   *
+   * A `judged` run is compared with an authored answer, so its stdout must stay exactly what the
+   * program prints; any other run is only shown, which lets SQL come back as tables.
    */
-  launch(language: string, stdin: string | null, harness: Harness | null = null): void {
+  launch(language: string, stdin: string | null, harness: Harness | null = null, judged = false): void {
     const current = this.state.get();
     if (current.runState === "running") return;
     const startedState = executor.started(current);
@@ -39,7 +43,7 @@ export class BlockStore {
     this.state.set(startedState);
     void (async () => {
       try {
-        const result = await apiRun({ language, source, stdin });
+        const result = await (judged ? apiRun : runShown)({ language, source, stdin });
         log.debug(`run done: ${result.status}`);
         this.state.update((s) => executor.completed(s, handle, result));
       } catch (error) {

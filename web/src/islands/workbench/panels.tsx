@@ -8,8 +8,9 @@ import type { ExecutorState } from "../../lib/execution/executor";
 import { expectedFor, canReproduce } from "../../lib/execution/blocks";
 import { judge, pendingPrompt, ranOutOfInput } from "../../lib/execution/judge";
 import type { TestCase } from "../../lib/execution/judge";
-import type { RunResult } from "../../lib/api/client";
+import type { ShownResult } from "../../lib/execution/sqlTables";
 import { useStore } from "../../lib/store";
+import { SqlResult } from "./SqlResult";
 import type { SubmitStore, TestsState } from "./state";
 
 // ── Output ────────────────────────────────────────────────────────────────────
@@ -30,7 +31,7 @@ function ResultPanel({
   answerable,
   question,
 }: {
-  result: RunResult;
+  result: ShownResult;
   expected: string | null;
   answerable: boolean;
   question: string | null | undefined;
@@ -85,11 +86,21 @@ function ResultPanel({
           </p>
         )
       )}
-      <StreamBlock label="stderr" content={result.stderr} open={!waiting} />
-      {result.stdout === "" ? (
-        <p class="runnable__empty">(no output)</p>
+      {result.sections != null ? (
+        // The shell carries on past a bad statement, so what did run comes first, then the errors.
+        <>
+          <SqlResult result={result} sections={result.sections} />
+          <StreamBlock label="stderr" content={result.stderr} />
+        </>
       ) : (
-        <pre class={stdoutClass}>{result.stdout}</pre>
+        <>
+          <StreamBlock label="stderr" content={result.stderr} open={!waiting} />
+          {result.stdout === "" ? (
+            <p class="runnable__empty">(no output)</p>
+          ) : (
+            <pre class={stdoutClass}>{result.stdout}</pre>
+          )}
+        </>
       )}
     </div>
   );

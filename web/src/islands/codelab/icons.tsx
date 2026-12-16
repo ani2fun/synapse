@@ -99,6 +99,12 @@ export const CLEAR = (
     <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"></path>
   </Icon>
 );
+export const INFO = (
+  <Icon>
+    <circle cx="12" cy="12" r="9"></circle>
+    <path d="M12 11v5M12 8h.01"></path>
+  </Icon>
+);
 export const PLUS = (
   <Icon size={14}>
     <path d="M12 5v14M5 12h14"></path>
