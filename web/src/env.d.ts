@@ -26,3 +26,8 @@ interface ImportMeta {
 declare module "monaco-editor/esm/vs/editor/edcore.main" {
   export * from "monaco-editor";
 }
+
+// The stock grammars, imported one by one so the editor can refine each before registering it.
+declare module "monaco-editor/esm/vs/basic-languages/*" {
+  export const language: import("monaco-editor").languages.IMonarchLanguage;
+}

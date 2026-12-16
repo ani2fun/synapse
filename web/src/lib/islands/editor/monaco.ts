@@ -24,6 +24,7 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 
 import { isDark } from "../../theme";
 import { HOUSE_FONT_SIZE, HOUSE_LINE_HEIGHT } from "./houseLook";
+import { CONSTANT, FUNCTION, refineNames, TYPE, VARIABLE } from "./nameColours";
 
 // Syntax highlighting (Monarch) for the runnable languages — see the server's
 // Language registry (execution/domain). C maps onto the cpp grammar.
@@ -41,6 +42,31 @@ import "monaco-editor/esm/vs/basic-languages/sql/sql.contribution";
 // markdown grammar highlights those fences with their own sub-language, which is exactly what a
 // contributor editing a lesson wants to see.
 import "monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution";
+
+// ── names ────────────────────────────────────────────────────────────────────
+// The stock grammars give every name one uncoloured token; `refineNames` splits types, functions,
+// constants and variables. Each `.contribution` above has registered its grammar's lazy factory,
+// and the last factory registered for a language wins, so these replace the tokenizer alone:
+// brackets, comments and indentation stay the contribution's. Still lazy — a page loads only the
+// grammars it shows.
+const grammars: Record<string, () => Promise<{ language: monaco.languages.IMonarchLanguage }>> = {
+  python: () => import("monaco-editor/esm/vs/basic-languages/python/python.js"),
+  java: () => import("monaco-editor/esm/vs/basic-languages/java/java.js"),
+  scala: () => import("monaco-editor/esm/vs/basic-languages/scala/scala.js"),
+  cpp: () => import("monaco-editor/esm/vs/basic-languages/cpp/cpp.js"),
+  go: () => import("monaco-editor/esm/vs/basic-languages/go/go.js"),
+  rust: () => import("monaco-editor/esm/vs/basic-languages/rust/rust.js"),
+  kotlin: () => import("monaco-editor/esm/vs/basic-languages/kotlin/kotlin.js"),
+  typescript: () => import("monaco-editor/esm/vs/basic-languages/typescript/typescript.js"),
+  javascript: () => import("monaco-editor/esm/vs/basic-languages/javascript/javascript.js"),
+  sql: () => import("monaco-editor/esm/vs/basic-languages/sql/sql.js"),
+};
+for (const [id, load] of Object.entries(grammars)) {
+  // `c` is a language id of its own in the cpp contribution, but `languageIds` sends C to `cpp`.
+  monaco.languages.registerTokensProviderFactory(id, {
+    create: async () => refineNames(id, (await load()).language),
+  });
+}
 
 // ── d2 ───────────────────────────────────────────────────────────────────────
 // The one grammar monaco does not ship. d2 is small enough to tokenize honestly: keys before a
@@ -232,20 +258,39 @@ function monacoLanguage(fenceLang: string): string {
 // at creation time. Defined once, lazily.
 let themesDefined = false;
 
+// VS Code's own light and dark colours for the kinds of name `refineNames` tells apart. Every one
+// clears 4.5:1 on its editor background.
+const LIGHT_NAMES = { type: "1f6f87", function: "795e26", variable: "001080", constant: "0063ad" };
+const DARK_NAMES = { type: "4ec9b0", function: "dcdcaa", variable: "9cdcfe", constant: "4fc1ff" };
+
+function nameRules(colours: typeof LIGHT_NAMES): monaco.editor.ITokenThemeRule[] {
+  return [
+    { token: TYPE, foreground: colours.type },
+    { token: FUNCTION, foreground: colours.function },
+    { token: VARIABLE, foreground: colours.variable },
+    { token: CONSTANT, foreground: colours.constant },
+  ];
+}
+
 function defineThemes(): void {
   if (themesDefined) return;
   monaco.editor.defineTheme("synapse-light", {
     base: "vs",
     inherit: true,
-    rules: [],
+    rules: nameRules(LIGHT_NAMES),
     colors: { "editor.background": "#f5f2ea" }, // HelloInterview --code-bg (light)
   });
   monaco.editor.defineTheme("synapse-dark", {
     base: "vs-dark",
     inherit: true,
-    rules: [],
+    rules: nameRules(DARK_NAMES),
     colors: { "editor.background": "#181b21" }, // HelloInterview --code-bg (dark)
   });
+  // Monaco's own themes, offered by the code lab's settings, have no rule for a function name.
+  for (const base of ["vs", "vs-dark", "hc-light", "hc-black"] as const) {
+    const names = base === "vs" || base === "hc-light" ? LIGHT_NAMES : DARK_NAMES;
+    monaco.editor.defineTheme(base, { base, inherit: true, rules: nameRules(names), colors: {} });
+  }
   themesDefined = true;
 }
 
