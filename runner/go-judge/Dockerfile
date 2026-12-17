@@ -36,7 +36,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       golang \
       openjdk-25-jdk-headless \
       sqlite3 \
-      rustc \
+      rustc rustfmt \
       nodejs npm \
  && rm -rf /var/lib/apt/lists/*
 
@@ -86,5 +86,24 @@ RUN mkdir -p "$COURSIER_CACHE" \
  && HOME=/tmp scala-cli run /tmp/warm.scala --quiet --server=false --jvm system \
  && chmod -R a+rX "$COURSIER_CACHE" \
  && rm -rf /tmp/warm.scala /tmp/.scala-build /tmp/.cache
+
+# scalafmt → /usr/local/bin. `POST /api/format` runs it, and rustfmt (apt, above), for the two
+# languages with no formatter that runs in a browser. The zip is the Scala Native build, so a
+# format starts in milliseconds rather than paying for a JVM. Pinned by digest per architecture,
+# and the version is repeated in the `--config-str` of the Scala format recipe: scalafmt refuses
+# a config that names another version, and with no network it could not fetch one.
+ENV SCALAFMT_VERSION=3.11.5
+RUN ARCH="$(uname -m)" \
+ && case "$ARCH" in \
+      x86_64)  SHA=7b0e44cc193eeff06daa14b394dc0489d8eaa4537eb945522f7f267641ed8c2b ;; \
+      aarch64) SHA=691576a60e00f4bca150d251395196a382f0828697a9b1b4c9c44815eaea80bc ;; \
+      *) echo "unsupported arch: $ARCH"; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://github.com/scalameta/scalafmt/releases/download/v${SCALAFMT_VERSION}/scalafmt-${ARCH}-pc-linux.zip" -o /tmp/scalafmt.zip \
+ && echo "${SHA}  /tmp/scalafmt.zip" | sha256sum -c - \
+ && unzip -q /tmp/scalafmt.zip -d /tmp/scalafmt \
+ && install -m 755 "$(find /tmp/scalafmt -type f -name 'scalafmt*' | head -1)" /usr/local/bin/scalafmt \
+ && rm -rf /tmp/scalafmt /tmp/scalafmt.zip \
+ && scalafmt --version
 
 # Inherit ENTRYPOINT ["/opt/go-judge"], WORKDIR /opt, port 5050 from the base.
