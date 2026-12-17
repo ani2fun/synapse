@@ -7,7 +7,7 @@
 use synapse_server::execution::application::{CodeRunner, RunCodeService};
 use synapse_server::execution::domain::Tier;
 use synapse_server::execution::infrastructure::GoJudgeRunner;
-use synapse_shared::execution::{RunRequest, RunStatus};
+use synapse_shared::execution::{FormatRequest, FormatResult, RunRequest, RunStatus};
 
 fn gated() -> Option<GoJudgeRunner> {
     gated_with_anonymous_share(100)
@@ -173,4 +173,54 @@ async fn an_anonymous_run_gets_only_its_share_of_the_clock() {
         .unwrap();
     assert_eq!(signed_in.status, RunStatus::Accepted);
     assert_eq!(signed_in.stdout.trim(), "awake");
+}
+
+/// The formatters are part of the sandbox IMAGE, which ships on its own pipeline — so only the live
+/// container can say whether the image and the recipes agree (scalafmt refuses a config naming a
+/// version other than its own).
+#[tokio::test]
+async fn rust_and_scala_format_in_the_sandbox() {
+    let Some(runner) = gated() else { return };
+    let service = RunCodeService::new(runner);
+    let format = async |language: &str, source: &str| {
+        service
+            .format(&FormatRequest {
+                language: language.to_owned(),
+                source: source.to_owned(),
+                tab_size: 4,
+            })
+            .await
+            .unwrap()
+    };
+    for (language, messy, clean) in [
+        (
+            "rust",
+            "fn main(){let x=5;println!(\"{}\",x);}",
+            "fn main() {\n    let x = 5;\n    println!(\"{}\", x);\n}\n",
+        ),
+        (
+            "scala",
+            "@main def go()=\n  val x=5\n  println( x )",
+            "@main def go() =\n    val x = 5\n    println(x)\n",
+        ),
+    ] {
+        let expected = FormatResult::Formatted {
+            source: clean.to_owned(),
+        };
+        assert_eq!(format(language, messy).await, expected);
+        assert_eq!(
+            format(language, clean).await,
+            expected,
+            "formatting is idempotent"
+        );
+    }
+    for (language, broken, place) in [
+        ("rust", "fn main() {\n    let x = = 3;\n}", "main.rs:2:"),
+        ("scala", "@main def go() =\n  val x = = 3", "main.scala:2:"),
+    ] {
+        match format(language, broken).await {
+            FormatResult::Rejected { reason } => assert!(reason.contains(place), "{reason}"),
+            formatted @ FormatResult::Formatted { .. } => panic!("{language} parsed: {formatted:?}"),
+        }
+    }
 }

@@ -235,4 +235,75 @@ test.describe("signed-in /code — the lab behind the gate", () => {
     await expect(table.locator("th")).toHaveText(["position", "value"], { timeout: 60_000 });
     await expect(table.locator("td")).toHaveText(["0", "first", "1", "NULL"]);
   });
+
+  /** Replace the whole buffer. `insertText`, so Monaco adds no indentation of its own. */
+  const replaceCode = async (page: import("@playwright/test").Page, code: string) => {
+    await editorLines(page).click();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.insertText(code);
+  };
+  const said = (page: import("@playwright/test").Page) => page.locator(".monaco-editor-overlaymessage .message");
+  const pickLanguage = async (page: import("@playwright/test").Page, label: string) => {
+    await page.locator(".clab-lang").click();
+    await page.locator(".clab-menu__item").filter({ hasText: new RegExp(`^${label}$`) }).click();
+  };
+
+  test("Format lays the program out, says so when there is nothing to do, and undoes in one step", async ({ page }) => {
+    await page.goto(LAB);
+    await expect(editorLines(page)).toContainText("greet", { timeout: 30_000 });
+    const button = page.locator('button[aria-label="Format document"]');
+
+    await replaceCode(page, "def f(a,b):\n  return a+b");
+    await button.click();
+    await expect(editorLines(page)).toContainText("def f(a, b):", { timeout: 30_000 });
+    await expect(editorLines(page)).toContainText(/\s{4}return\sa\s\+\sb/);
+    await expect(said(page)).toHaveText("Formatted.");
+
+    await button.click();
+    await expect(said(page)).toHaveText("Already formatted.");
+
+    await page.keyboard.press("Control+Z");
+    await expect(editorLines(page)).toContainText("def f(a,b):");
+
+    // The command a reader would look for: F1, by name.
+    await page.keyboard.press("F1");
+    await page.keyboard.type("Format Document");
+    await page.keyboard.press("Enter");
+    await expect(editorLines(page)).toContainText("def f(a, b):");
+  });
+
+  test("a program that does not parse is left alone, with the line it fails on", async ({ page }) => {
+    await page.goto(LAB);
+    await expect(editorLines(page)).toContainText("greet", { timeout: 30_000 });
+    await pickLanguage(page, "Go");
+    await replaceCode(page, "package main\n\nfunc main() {\n\tx := )\n}");
+    await page.keyboard.press("Shift+Alt+F");
+    await expect(said(page)).toContainText("Not formatted. Line 4: expected", { timeout: 30_000 });
+    await expect(editorLines(page)).toContainText("x := )");
+    await expect(page.locator("[data-codelab-editor] .squiggly-error")).toHaveCount(1);
+  });
+
+  test("Rust and Scala are formatted by the sandbox", async ({ page }) => {
+    await page.goto(LAB);
+    await expect(editorLines(page)).toContainText("greet", { timeout: 30_000 });
+    await pickLanguage(page, "Rust");
+    await replaceCode(page, 'fn main(){let x=5;println!("{}",x);}');
+    await page.locator('button[aria-label="Format document"]').click();
+    await expect(editorLines(page)).toContainText("let x = 5;", { timeout: 30_000 });
+
+    await pickLanguage(page, "Scala");
+    await replaceCode(page, "@main def go()=\n  println( 5 )");
+    await page.locator('button[aria-label="Format document"]').click();
+    await expect(editorLines(page)).toContainText("println(5)", { timeout: 30_000 });
+  });
+
+  test("a lesson's editor formats too", async ({ page }) => {
+    await page.goto("/synapse/learn/smoke/structures/arrays");
+    const block = page.locator(".runnable").first();
+    await block.scrollIntoViewIfNeeded();
+    await expect(block.locator(".view-lines")).toContainText("CREATE TABLE", { timeout: 30_000 });
+    await block.locator('button[aria-label="Format document"]').click();
+    await expect(said(page)).toHaveText("Formatted.", { timeout: 30_000 });
+    await expect(block.locator(".view-lines")).toContainText(/INSERT\sINTO\s{4}cell/);
+  });
 });

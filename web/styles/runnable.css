@@ -121,6 +121,9 @@
                   color: var(--text-secondary); border-left: 2px solid hsl(var(--primary) / 0.5);
                   padding-left: 0.55rem; }
 
+/* Monaco's message bubble ("Formatted.") inherits the page's size, which is the lesson's prose. */
+.monaco-editor .monaco-editor-overlaymessage .message { font-size: 12.5px; line-height: 1.45; }
+
 /* ── SQL results (islands/workbench/SqlResult) ──
    Every rule carries two classes, to outrank `.synapse-prose table` and its cells inside a lesson.
    The table scrolls in its own box, so the header row stays in view; borders are `separate`

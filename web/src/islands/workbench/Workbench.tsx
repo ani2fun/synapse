@@ -40,6 +40,7 @@ import {
 import type { LanguagePinned, LoadCode, UseCase } from "./contracts";
 import * as log from "../../lib/log";
 import { CopyButton } from "./CopyButton";
+import { FormatButton } from "./FormatButton";
 import { LanguagePin } from "./LanguagePin";
 import * as lazy from "./lazy";
 import { Output, TestsPanel, VerdictPanel } from "./panels";
@@ -334,6 +335,12 @@ export function Workbench({
         },
         onRun: () => runRef.current(),
         onSubmit: hasSubmit ? () => submitRef.current() : undefined,
+        // A one-liner can format to a dozen lines, and a box still sized for the one hides them.
+        onFormatted: () => {
+          if (fill || mounted.current == null) return;
+          const wanted = defaultHeightPx(mounted.current.getValue());
+          setPinnedHeight((pinned) => Math.max(pinned ?? defaultHeightPx(variants[start]!.source), wanted));
+        },
       });
       log.debug(`monaco mounted (${v.language})`);
       mounted.current = handle;
@@ -556,6 +563,10 @@ export function Workbench({
                 <span>Edit</span>
               </button>
             </span>
+          )}
+          {/* Only where the buffer takes typing: a format is an edit, and the lock stops those. */}
+          {(editable || authed) && (
+            <FormatButton class="wb__ghost wb__ghost--live wb__ghost--icon" editor={() => mounted.current} />
           )}
           {/* Reset is NOT gated on auth, because a dirty buffer is not: the read-only lock stops
               typing, and only typing. LOAD_CODE — an editorial's "Copy to editor", a past

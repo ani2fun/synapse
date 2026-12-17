@@ -6,7 +6,7 @@ use serde_json::Value;
 use synapse_shared::execution::RunStatus;
 
 use super::*;
-use crate::execution::domain::Tier;
+use crate::execution::domain::{IndentWidth, Tier};
 
 fn body_json(language: Language, source: &str, stdin: Option<&str>) -> Value {
     let recipe = Recipe::for_language(language);
@@ -187,4 +187,91 @@ fn omitted_measurements_are_none_not_zero() {
 fn malformed_json_is_an_error() {
     assert!(parse_run_result(false, "not json").is_err());
     assert!(parse_run_result(false, "[]").is_err());
+}
+
+// ── formats ───────────────────────────────────────────────────────────────────
+
+fn finished(status: RunStatus, stdout: &str, stderr: &str) -> RunResult {
+    RunResult {
+        status,
+        stdout: stdout.to_owned(),
+        stderr: stderr.to_owned(),
+        compile_output: String::new(),
+        time_seconds: None,
+        memory_kb: None,
+    }
+}
+
+#[test]
+fn a_format_request_feeds_the_source_and_the_indent_to_the_formatter() {
+    for (formatter, file, setting) in [
+        (Formatter::Rustfmt, "main.rs", "tab_spaces=2"),
+        (Formatter::Scalafmt, "main.scala", "indent.main=2"),
+    ] {
+        let recipe = Recipe::for_formatter(formatter, IndentWidth::new(2));
+        let body: Value =
+            serde_json::from_str(&build_request_body(&recipe, formatter.language(), "src", None)).unwrap();
+        let cmd = &body["cmd"][0];
+        let shell = cmd["args"][2].as_str().unwrap();
+        assert!(shell.contains(setting), "{shell}");
+        assert!(
+            shell.ends_with(&format!("{file} >/dev/null && cat {file}")),
+            "{shell}"
+        );
+        assert_eq!(cmd["copyIn"][file]["content"], "src");
+        assert_eq!(cmd["cpuLimit"], 5_000_000_000_u64);
+    }
+}
+
+#[test]
+fn a_finished_format_is_the_source_it_printed() {
+    let run = finished(RunStatus::Accepted, "fn main() {}\n", "");
+    assert_eq!(
+        format_result(Formatter::Rustfmt, "fn main(){}", run),
+        Ok(FormatResult::Formatted {
+            source: "fn main() {}\n".to_owned()
+        })
+    );
+}
+
+#[test]
+fn source_that_does_not_parse_is_rejected_with_the_formatters_words() {
+    let run = finished(RunStatus::RuntimeError, "", "error: expected expression\n");
+    assert_eq!(
+        format_result(Formatter::Rustfmt, "fn main(){ = }", run),
+        Ok(FormatResult::Rejected {
+            reason: "error: expected expression".to_owned()
+        })
+    );
+}
+
+#[test]
+fn a_sandbox_failure_never_comes_back_as_code() {
+    // An empty answer to real source would blank the reader's editor.
+    let empty = finished(RunStatus::Accepted, "", "");
+    assert!(matches!(
+        format_result(Formatter::Scalafmt, "object A", empty),
+        Err(ExecutionError::BackendFailed(_))
+    ));
+    let missing = finished(RunStatus::RuntimeError, "", &format!("{FORMATTER_MISSING}\n"));
+    assert!(matches!(
+        format_result(Formatter::Scalafmt, "object A", missing),
+        Err(ExecutionError::BackendUnavailable(_))
+    ));
+    let slow = finished(RunStatus::TimeLimitExceeded, "", "");
+    assert!(matches!(
+        format_result(Formatter::Scalafmt, "object A", slow),
+        Err(ExecutionError::BackendFailed(_))
+    ));
+}
+
+#[test]
+fn an_empty_file_formats_to_an_empty_file() {
+    let run = finished(RunStatus::Accepted, "", "");
+    assert_eq!(
+        format_result(Formatter::Rustfmt, " \n", run),
+        Ok(FormatResult::Formatted {
+            source: String::new()
+        })
+    );
 }

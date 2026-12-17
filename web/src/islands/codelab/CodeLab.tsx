@@ -39,8 +39,9 @@ import { isDark } from "../../lib/theme";
 import { LabGate } from "../labshell/LabGate";
 import { LabSplit, useLabSplitter } from "../labshell/splitter";
 import { THEME_CHANGED } from "../workbench/contracts";
+import { FormatButton } from "../workbench/FormatButton";
 import { downloadText, fileNameFor, pickTextFile } from "./files";
-import { CLEAR, COPY, CROSS, DOWNLOAD, EXPAND, FORMAT, PLAY, PLUS, RESET, SHRINK, TICK, UPLOAD } from "./icons";
+import { CLEAR, COPY, CROSS, DOWNLOAD, EXPAND, PLAY, PLUS, RESET, SHRINK, TICK, UPLOAD } from "./icons";
 import { takesInput } from "./inputHelp";
 import { InputHelpPopover } from "./InputHelpPopover";
 import { LanguageMenu } from "./LanguageMenu";
@@ -62,7 +63,6 @@ import {
   setSource,
   type Tabs,
 } from "./tabs";
-import { tidy } from "./tidy";
 
 /** The autosave can lag the keystroke it belongs to; it is a convenience, not a document. */
 const SAVE_DEBOUNCE_MS = 800;
@@ -312,18 +312,6 @@ export function CodeLab() {
     apply(setSource(tabsRef.current, current.id, starterFor(current.language)));
   };
 
-  const format = () => {
-    const current = activeTab(tabsRef.current);
-    const source = editor.current?.getValue() ?? current.source;
-    const tidied = tidy(source, current.language, settingsRef.current.tabSize);
-    if (tidied === source) return say("Already tidy.");
-    // One undoable edit: Monaco's `onChange` records it into the tab and schedules the save, and
-    // ⌘Z takes the reader back to what they had.
-    if (editor.current) editor.current.replaceAll(tidied);
-    else apply(setSource(tabsRef.current, current.id, tidied));
-    say("Tidied the whitespace. ⌘Z undoes it.");
-  };
-
   const download = () => {
     const current = activeTab(tabsRef.current);
     downloadText(fileNameFor(current.name, languageInfo(current.language).extension), current.source);
@@ -407,9 +395,7 @@ export function CodeLab() {
             <button type="button" class="pane-hd__btn" aria-label="Reset to the starter" title="Reset to the starter" onClick={reset}>
               {RESET}
             </button>
-            <button type="button" class="pane-hd__btn" aria-label="Tidy whitespace" title="Tidy whitespace" onClick={format}>
-              {FORMAT}
-            </button>
+            <FormatButton class="pane-hd__btn" editor={() => editor.current} />
             <button type="button" class="pane-hd__btn" aria-label="Copy editor code (⌥C)" title="Copy editor code (⌥C)" onClick={() => void copyCode()}>
               {copied ? TICK : COPY}
             </button>

@@ -5,13 +5,12 @@
 //! file) — never via HTTP status.
 
 use serde_json::{Value, json};
-use synapse_shared::execution::{RunResult, RunStatus};
+use synapse_shared::execution::{FormatResult, RunResult, RunStatus};
 
-use crate::execution::domain::GO_JUDGE_LIMITS;
-
-use crate::execution::domain::Language;
+use crate::execution::application::ExecutionError;
+use crate::execution::domain::{Formatter, GO_JUDGE_LIMITS, Language};
 use crate::execution::infrastructure::java_rewriter;
-use crate::execution::infrastructure::recipe::Recipe;
+use crate::execution::infrastructure::recipe::{FORMATTER_MISSING, Recipe};
 
 pub(crate) const RUN_PATH: &str = "/run";
 const COMPILE_RC_FILE: &str = "__cf_crc";
@@ -61,7 +60,7 @@ pub(crate) fn build_request_body(
 
 fn shell_body(recipe: &Recipe) -> String {
     match recipe.compile {
-        None => recipe.run.to_owned(),
+        None => recipe.run.clone().into_owned(),
         Some(compile) => format!(
             "{compile} 2>{COMPILE_ERR_FILE}; echo $? >{COMPILE_RC_FILE}; \
              if [ \"$(cat {COMPILE_RC_FILE})\" != \"0\" ]; then exit 0; fi; {run}",
@@ -125,6 +124,35 @@ pub(crate) fn parse_run_result(compiled: bool, body: &str) -> Result<RunResult, 
         time_seconds,
         memory_kb,
     })
+}
+
+/// Read a format's run as its outcome. A formatter exits nonzero only for source it cannot parse,
+/// so that is the reader's `Rejected`; a missing binary, a time-out or an empty answer to real
+/// source is the sandbox's failure, and must never come back as code to put in an editor.
+pub(crate) fn format_result(
+    formatter: Formatter,
+    source: &str,
+    run: RunResult,
+) -> Result<FormatResult, ExecutionError> {
+    let binary = formatter.binary();
+    if run.stderr.trim() == FORMATTER_MISSING {
+        return Err(ExecutionError::BackendUnavailable(format!(
+            "{binary} is not in the sandbox image"
+        )));
+    }
+    match run.status {
+        RunStatus::Accepted if run.stdout.is_empty() && !source.trim().is_empty() => Err(
+            ExecutionError::BackendFailed(format!("{binary} returned nothing")),
+        ),
+        RunStatus::Accepted => Ok(FormatResult::Formatted { source: run.stdout }),
+        RunStatus::RuntimeError if !run.stderr.trim().is_empty() => Ok(FormatResult::Rejected {
+            reason: run.stderr.trim().to_owned(),
+        }),
+        status => Err(ExecutionError::BackendFailed(format!(
+            "{binary}: {}",
+            status.label()
+        ))),
+    }
 }
 
 #[cfg(test)]

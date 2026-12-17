@@ -2,8 +2,10 @@
 //! enum with labels and fence aliases (the code-quality bar's canonical "model it as an enum"
 //! example).
 
+mod formatter;
 mod language;
 
+pub use formatter::{Formatter, IndentWidth};
 pub use language::Language;
 
 /// Who a run is for, which decides how long it may hold the sandbox. The sandbox runs one

@@ -1,4 +1,4 @@
-//! `POST /api/run`. A badly-running program is a 200 with a
+//! `POST /api/run` and `POST /api/format`. A badly-running program is a 200 with a
 //! non-`Accepted` status; the error channel is for the CALLER's mistakes (422/413), the
 //! BACKEND's failures (503/502), the budget (429) and a full sandbox (503).
 //!
@@ -18,13 +18,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use axum::{Json, Router};
 use synapse_shared::api::ApiError;
-use synapse_shared::execution::{RunRequest, RunResult};
+use synapse_shared::execution::{FormatRequest, FormatResult, RunRequest, RunResult};
 
-use crate::execution::application::{ExecutionError, RunCodeService};
+use crate::execution::application::{ExecutionError, FormatError, RunCodeService};
 use crate::execution::domain::Tier;
 use crate::execution::infrastructure::GoJudgeRunner;
 use crate::identity::http::{LiveIdentityService, optional_user};
-use crate::platform::admission::{Admission, Refused};
+use crate::platform::admission::{Admission, Refused, Ticket};
 use crate::platform::rate_limiter::{RateLimiter, ThrottleScope, Throttled};
 
 pub type LiveRunService = RunCodeService<GoJudgeRunner>;
@@ -38,7 +38,10 @@ pub struct ExecutionRoutesState {
 }
 
 pub fn routes(state: ExecutionRoutesState) -> Router {
-    Router::new().route("/api/run", post(run_code)).with_state(state)
+    Router::new()
+        .route("/api/run", post(run_code))
+        .route("/api/format", post(format_code))
+        .with_state(state)
 }
 
 /// Run one snippet in the sandbox.
@@ -62,19 +65,8 @@ pub(crate) async fn run_code(
     headers: HeaderMap,
     Json(request): Json<RunRequest>,
 ) -> Result<Json<RunResult>, (StatusCode, Json<ApiError>)> {
-    // The caller first (no token or a bad one → 401), then the three gates.
-    let Some(user) = optional_user(&state.identity, &headers).await? else {
-        return Err(needs_sign_in());
-    };
-    let subject = user.id.0;
     let tier = Tier::SignedIn;
-    let ticket = state
-        .admission
-        .admit(&format!("auth:{subject}"))
-        .map_err(not_admitted)?;
-    if let Err(throttled) = state.limiter.consume_authenticated(&subject) {
-        return Err(over_budget(throttled, "Wait for the window to reset."));
-    }
+    let ticket = pass_the_gates(&state, &headers, "run").await?;
 
     tracing::info!(
         language = request.language,
@@ -105,14 +97,90 @@ pub(crate) async fn run_code(
     }
 }
 
-/// An anonymous run. Refused before admission and the budget, so it costs the server nothing.
-fn needs_sign_in() -> (StatusCode, Json<ApiError>) {
+/// Format one source file in the sandbox.
+///
+/// Only the languages no browser formatter covers are served; the rest are a 422, because the
+/// client formats them itself.
+#[utoipa::path(
+    post,
+    path = "/api/format",
+    operation_id = "formatCode",
+    request_body = FormatRequest,
+    responses(
+        (status = 200, description = "The formatted source, or the formatter's reason for refusing it", body = FormatResult),
+        (status = 401, description = "No bearer token, or a bad one", body = ApiError),
+        (status = 422, description = "Unknown language, or one the sandbox does not format", body = ApiError),
+        (status = 413, description = "Payload over the byte caps", body = ApiError),
+        (status = 429, description = "Over the run budget, or the caller already has runs in flight", body = ApiError),
+        (status = 502, description = "Backend failed", body = ApiError),
+        (status = 503, description = "Backend unavailable, or the sandbox queue is full", body = ApiError)
+    )
+)]
+pub(crate) async fn format_code(
+    State(state): State<ExecutionRoutesState>,
+    headers: HeaderMap,
+    Json(request): Json<FormatRequest>,
+) -> Result<Json<FormatResult>, (StatusCode, Json<ApiError>)> {
+    let ticket = pass_the_gates(&state, &headers, "format").await?;
+    tracing::info!(language = request.language, "POST /api/format");
+    // Detached for the reason a run is: the sandbox is busy until it is done, not until the
+    // client hangs up.
+    let run = Arc::clone(&state.run);
+    let finished = tokio::spawn(async move {
+        let _ticket = ticket;
+        run.format(&request).await
+    })
+    .await;
+    match finished {
+        Ok(Ok(result)) => Ok(Json(result)),
+        Ok(Err(FormatError::NotFormattable(alias))) => Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ApiError {
+                error: format!("The sandbox does not format '{alias}'"),
+                detail: None,
+                hint: None,
+            }),
+        )),
+        Ok(Err(FormatError::Execution(error))) => Err(to_error(&error)),
+        Err(join) => {
+            tracing::error!(%join, "format task did not finish");
+            Err(to_error(&ExecutionError::BackendFailed(
+                "the format did not finish".to_owned(),
+            )))
+        }
+    }
+}
+
+/// The caller first (no token or a bad one → 401), then admission, then the rate budget. A
+/// format passes the same three and spends from the same budget: it holds the same one-at-a-time
+/// sandbox a run does.
+async fn pass_the_gates(
+    state: &ExecutionRoutesState,
+    headers: &HeaderMap,
+    verb: &str,
+) -> Result<Ticket, (StatusCode, Json<ApiError>)> {
+    let Some(user) = optional_user(&state.identity, headers).await? else {
+        return Err(needs_sign_in(verb));
+    };
+    let subject = user.id.0;
+    let ticket = state
+        .admission
+        .admit(&format!("auth:{subject}"))
+        .map_err(not_admitted)?;
+    if let Err(throttled) = state.limiter.consume_authenticated(&subject) {
+        return Err(over_budget(throttled, "Wait for the window to reset."));
+    }
+    Ok(ticket)
+}
+
+/// An anonymous call. Refused before admission and the budget, so it costs the server nothing.
+fn needs_sign_in(verb: &str) -> (StatusCode, Json<ApiError>) {
     (
         StatusCode::UNAUTHORIZED,
         Json(ApiError {
-            error: "Sign in to run code".to_owned(),
+            error: format!("Sign in to {verb} code"),
             detail: None,
-            hint: Some("Running code needs an account.".to_owned()),
+            hint: Some("The sandbox needs an account.".to_owned()),
         }),
     )
 }

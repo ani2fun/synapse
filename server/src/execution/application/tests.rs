@@ -145,3 +145,61 @@ async fn the_callers_tier_reaches_the_runner() {
         vec![Tier::Anonymous, Tier::SignedIn]
     );
 }
+
+// ── formatting ────────────────────────────────────────────────────────────────
+
+#[derive(Default)]
+struct FakeFormatter {
+    calls: Mutex<Vec<(Formatter, u8)>>,
+}
+
+impl SourceFormatter for FakeFormatter {
+    async fn format(
+        &self,
+        formatter: Formatter,
+        source: &str,
+        indent: IndentWidth,
+    ) -> Result<FormatResult, ExecutionError> {
+        self.calls.lock().unwrap().push((formatter, indent.columns()));
+        Ok(FormatResult::Formatted {
+            source: source.to_owned(),
+        })
+    }
+}
+
+fn format_request(language: &str, source: &str) -> FormatRequest {
+    FormatRequest {
+        language: language.to_owned(),
+        source: source.to_owned(),
+        tab_size: 2,
+    }
+}
+
+#[tokio::test]
+async fn a_format_resolves_the_alias_and_carries_the_indent() {
+    let service = RunCodeService::new(FakeFormatter::default());
+    service
+        .format(&format_request("rs", "fn main(){}"))
+        .await
+        .unwrap();
+    assert_eq!(*service.runner.calls.lock().unwrap(), [(Formatter::Rustfmt, 2)]);
+}
+
+#[tokio::test]
+async fn what_the_sandbox_cannot_format_never_reaches_it() {
+    let service = RunCodeService::new(FakeFormatter::default());
+    assert_eq!(
+        service.format(&format_request("python", "x")).await,
+        Err(FormatError::NotFormattable("python".to_owned()))
+    );
+    assert_eq!(
+        service.format(&format_request("cobol", "x")).await,
+        Err(ExecutionError::UnknownLanguage("cobol".to_owned()).into())
+    );
+    let big = "x".repeat(GO_JUDGE_LIMITS.max_source_bytes + 1);
+    assert!(matches!(
+        service.format(&format_request("rust", &big)).await,
+        Err(FormatError::Execution(ExecutionError::PayloadTooLarge { .. }))
+    ));
+    assert!(service.runner.calls.lock().unwrap().is_empty());
+}

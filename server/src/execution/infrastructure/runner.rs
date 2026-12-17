@@ -10,11 +10,11 @@
 
 use std::time::{Duration, Instant};
 
-use synapse_shared::execution::RunResult;
+use synapse_shared::execution::{FormatResult, RunResult};
 use tokio::sync::Semaphore;
 
-use crate::execution::application::{CodeRunner, ExecutionError};
-use crate::execution::domain::{Language, Tier};
+use crate::execution::application::{CodeRunner, ExecutionError, SourceFormatter};
+use crate::execution::domain::{Formatter, IndentWidth, Language, Tier};
 use crate::execution::infrastructure::recipe::Recipe;
 use crate::execution::infrastructure::wire;
 
@@ -50,6 +50,49 @@ impl GoJudgeRunner {
             anonymous_percent: anonymous_percent.clamp(1, 100),
         }
     }
+
+    /// One sandbox round trip: take a permit, post the recipe, parse the answer.
+    async fn execute(
+        &self,
+        recipe: &Recipe,
+        language: Language,
+        source: &str,
+        stdin: Option<&str>,
+    ) -> Result<RunResult, ExecutionError> {
+        let _permit = self
+            .permits
+            .acquire()
+            .await
+            .map_err(|_| ExecutionError::BackendFailed("runner shut down".to_owned()))?;
+
+        let body = wire::build_request_body(recipe, language, source, stdin);
+        let started = Instant::now();
+        let response = self
+            .client
+            .post(&self.run_url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| to_execution_error(&e))?;
+        if !response.status().is_success() {
+            let status = response.status();
+            tracing::warn!(%status, "go-judge returned a non-2xx");
+            return Err(ExecutionError::BackendFailed(format!(
+                "go-judge returned {status}"
+            )));
+        }
+        let text = response.text().await.map_err(|e| to_execution_error(&e))?;
+        let result =
+            wire::parse_run_result(recipe.compile.is_some(), &text).map_err(ExecutionError::BackendFailed)?;
+        tracing::debug!(
+            language = language.label(),
+            status = result.status.label(),
+            elapsed_ms = started.elapsed().as_millis(),
+            "sandbox call completed"
+        );
+        Ok(result)
+    }
 }
 
 impl CodeRunner for GoJudgeRunner {
@@ -67,41 +110,26 @@ impl CodeRunner for GoJudgeRunner {
         stdin: Option<&str>,
         tier: Tier,
     ) -> Result<RunResult, ExecutionError> {
-        let _permit = self
-            .permits
-            .acquire()
-            .await
-            .map_err(|_| ExecutionError::BackendFailed("runner shut down".to_owned()))?;
-
         let recipe = Recipe::for_language(language).for_tier(tier, self.anonymous_percent);
-        let body = wire::build_request_body(&recipe, language, source, stdin);
-        let compiled = recipe.compile.is_some();
-        let started = Instant::now();
+        self.execute(&recipe, language, source, stdin).await
+    }
+}
 
-        let response = self
-            .client
-            .post(&self.run_url)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| to_execution_error(&e))?;
-        if !response.status().is_success() {
-            let status = response.status();
-            tracing::warn!(%status, "go-judge returned a non-2xx");
-            return Err(ExecutionError::BackendFailed(format!(
-                "go-judge returned {status}"
-            )));
-        }
-        let text = response.text().await.map_err(|e| to_execution_error(&e))?;
-        let result = wire::parse_run_result(compiled, &text).map_err(ExecutionError::BackendFailed)?;
-        tracing::debug!(
-            language = language.label(),
-            status = result.status.label(),
-            elapsed_ms = started.elapsed().as_millis(),
-            "run completed"
-        );
-        Ok(result)
+impl SourceFormatter for GoJudgeRunner {
+    #[tracing::instrument(
+        name = "adapter.go_judge.format",
+        skip(self, source),
+        fields(formatter = formatter.binary(), source_bytes = source.len())
+    )]
+    async fn format(
+        &self,
+        formatter: Formatter,
+        source: &str,
+        indent: IndentWidth,
+    ) -> Result<FormatResult, ExecutionError> {
+        let recipe = Recipe::for_formatter(formatter, indent);
+        let run = self.execute(&recipe, formatter.language(), source, None).await?;
+        wire::format_result(formatter, source, run)
     }
 }
 

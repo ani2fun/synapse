@@ -1,4 +1,4 @@
-//! Integration: POST /api/run through the REAL stack — router → service → `GoJudgeRunner` →
+//! Integration: POST /api/run and /api/format through the REAL stack — router → service → `GoJudgeRunner` →
 //! wire — against a LOCAL go-judge stub (an axum server speaking the go-judge protocol), so
 //! the whole adapter path is exercised without a sandbox. Every run is signed in (a stub realm
 //! the real verifier trusts) except the ones proving an anonymous run is refused.
@@ -42,9 +42,13 @@ async fn signed_in(content_root: &std::path::Path, executor_url: &str) -> (Route
 }
 
 async fn post_run(app: Router, bearer: Option<&str>, body: Value) -> (StatusCode, Value) {
+    post_to("/api/run", app, bearer, body).await
+}
+
+async fn post_to(uri: &str, app: Router, bearer: Option<&str>, body: Value) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .method("POST")
-        .uri("/api/run")
+        .uri(uri)
         .header(header::CONTENT_TYPE, "application/json");
     if let Some(token) = bearer {
         request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
@@ -146,7 +150,7 @@ async fn an_anonymous_run_is_401_and_never_reaches_the_backend() {
     let (status, json) = post_run(app, None, run_body("py", "print(1)")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(json["error"], "Sign in to run code");
-    assert_eq!(json["hint"], "Running code needs an account.");
+    assert_eq!(json["hint"], "The sandbox needs an account.");
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 
@@ -158,5 +162,48 @@ async fn a_bad_bearer_is_401_never_silently_anonymous() {
     let (app, _) = signed_in(tmp.path(), &url).await;
     let (status, _) = post_run(app, Some("not-a-jwt"), run_body("py", "print(1)")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+// ── POST /api/format ──────────────────────────────────────────────────────────
+
+fn format_body(language: &str) -> Value {
+    serde_json::json!({ "language": language, "source": "fn main(){}", "tabSize": 4 })
+}
+
+#[tokio::test]
+async fn a_format_is_200_whether_or_not_the_source_parses() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = stub_go_judge(ACCEPTED, Arc::new(AtomicUsize::new(0))).await;
+    let (app, token) = signed_in(tmp.path(), &url).await;
+    let (status, json) = post_to("/api/format", app, Some(&token), format_body("rust")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json, serde_json::json!({ "kind": "formatted", "source": "42\n" }));
+
+    let url = stub_go_judge(CRASHED, Arc::new(AtomicUsize::new(0))).await;
+    let (app, token) = signed_in(tmp.path(), &url).await;
+    let (status, json) = post_to("/api/format", app, Some(&token), format_body("scala")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json,
+        serde_json::json!({ "kind": "rejected", "reason": "Traceback: boom" })
+    );
+}
+
+#[tokio::test]
+async fn a_format_the_sandbox_will_not_do_never_reaches_it() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let tmp = tempfile::tempdir().unwrap();
+    let url = stub_go_judge(ACCEPTED, Arc::clone(&hits)).await;
+
+    let (app, token) = signed_in(tmp.path(), &url).await;
+    let (status, json) = post_to("/api/format", app, Some(&token), format_body("python")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(json["error"], "The sandbox does not format 'python'");
+
+    let (app, _) = signed_in(tmp.path(), &url).await;
+    let (status, json) = post_to("/api/format", app, None, format_body("rust")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error"], "Sign in to format code");
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }

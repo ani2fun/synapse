@@ -32,7 +32,7 @@ use submission::http::{LiveSubmitSolution, SubmissionRoutesState};
 use synapse_shared::api::{ApiError, HealthStatus};
 use synapse_shared::blog::{BlogPostDto, BlogSummaryDto};
 use synapse_shared::catalog::{BookEntryDto, ChapterDto, LessonPayloadDto, SynapseIndexDto};
-use synapse_shared::execution::{RunRequest, RunResult};
+use synapse_shared::execution::{FormatRequest, FormatResult, RunRequest, RunResult};
 use synapse_shared::identity::{AuthConfigDto, MeDto};
 use synapse_shared::insights::LessonViewDto;
 use synapse_shared::search::{SearchHitDto, SearchResultsDto, SnippetSegmentDto};
@@ -326,6 +326,7 @@ fn compression() -> tower_http::compression::CompressionLayer<impl tower_http::c
         catalog::http::routes::search_catalog,
         catalog::http::routes::get_synapse_lesson,
         execution::http::run_code,
+        execution::http::format_code,
         submission::http::submit_solution,
         submission::http::submit_access,
         submission::http::get_submission,
@@ -402,6 +403,8 @@ fn compression() -> tower_http::compression::CompressionLayer<impl tower_http::c
         synapse_shared::catalog::BookVersionDto,
         RunRequest,
         RunResult,
+        FormatRequest,
+        FormatResult,
         SubmitRequestDto,
         SubmissionAcceptedDto,
         SubmitAccessDto,

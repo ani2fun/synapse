@@ -23,6 +23,7 @@ import type { EditorHandle } from "../../lib/islands/editor/monaco";
 import * as log from "../../lib/log";
 import { Store, useStore } from "../../lib/store";
 import { AUTH_CHANGED, currentUser, isAuthed } from "../workbench/contracts";
+import { FormatButton } from "../workbench/FormatButton";
 import { Output } from "../workbench/panels";
 import { BlockStore } from "../workbench/state";
 
@@ -260,6 +261,7 @@ export function CodebenchModal() {
             <span>{request ? displayLang(request.language) : ""}</span>
           </span>
           <span class="codebench__spacer"></span>
+          {authed && <FormatButton class="wb__ghost wb__ghost--live wb__ghost--icon" editor={() => mounted.current} />}
           <button class="runnable__run" disabled={running} title="Run (⌘⏎)" onClick={() => runRef.current()}>
             {PLAY("runnable__run-ic")}
             <span>{running ? "Running…" : "Run"}</span>

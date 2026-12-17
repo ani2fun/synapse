@@ -91,6 +91,27 @@ pub struct RunResult {
     pub memory_kb: Option<i64>,
 }
 
+/// The format request. `language` is a fence alias, resolved server-side; `tabSize` is the
+/// editor's indent width.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct FormatRequest {
+    pub language: String,
+    pub source: String,
+    pub tab_size: u8,
+}
+
+/// What the formatter made of the source. Code that does not parse is a 200 `rejected` with the
+/// formatter's own words — only backend machinery failures use the error channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FormatResult {
+    Formatted { source: String },
+    Rejected { reason: String },
+}
+
 // NOTE: the sandbox `Limits` + `GO_JUDGE_LIMITS` live in `server::execution::domain`, not
 // here — they carry no serde and never cross the wire, so keeping them out of this crate
 // keeps it a pure wire kernel.

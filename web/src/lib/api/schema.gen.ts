@@ -410,6 +410,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/format": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Format one source file in the sandbox.
+         * @description Only the languages no browser formatter covers are served; the rest are a 422, because the
+         *     client formats them itself.
+         */
+        post: operations["formatCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1095,6 +1116,29 @@ export interface components {
             runStatus: string;
             stderr: string;
             stdout: string;
+        };
+        /**
+         * @description The format request. `language` is a fence alias, resolved server-side; `tabSize` is the
+         *     editor's indent width.
+         */
+        FormatRequest: {
+            language: string;
+            source: string;
+            /** Format: int32 */
+            tabSize: number;
+        };
+        /**
+         * @description What the formatter made of the source. Code that does not parse is a 200 `rejected` with the
+         *     formatter's own words — only backend machinery failures use the error channel.
+         */
+        FormatResult: {
+            /** @enum {string} */
+            kind: "formatted";
+            source: string;
+        } | {
+            /** @enum {string} */
+            kind: "rejected";
+            reason: string;
         };
         /**
          * @description The grant request — username is trimmed + lowercased server-side (canonical, matching the
@@ -2709,6 +2753,84 @@ export interface operations {
             };
             /** @description Not an editable page */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    formatCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormatRequest"];
+            };
+        };
+        responses: {
+            /** @description The formatted source, or the formatter's reason for refusing it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormatResult"];
+                };
+            };
+            /** @description No bearer token, or a bad one */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Payload over the byte caps */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unknown language, or one the sandbox does not format */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Over the run budget, or the caller already has runs in flight */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Backend failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Backend unavailable, or the sandbox queue is full */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

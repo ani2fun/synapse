@@ -52,7 +52,19 @@ export default defineConfig({
         // d2 it lands the moment a lesson's first diagram renders.
         "@terrastruct/d2",
         "mermaid",
+        // The formatters, reached only on the first Format in a language. A reload there would
+        // take the reader's unsaved buffer with it.
+        "@wasm-fmt/clang-format/web",
+        "@wasm-fmt/gofmt/web",
+        "@wasm-fmt/ruff_fmt/web",
+        "prettier/standalone",
+        "prettier/plugins/babel",
+        "prettier/plugins/estree",
+        "prettier/plugins/typescript",
+        "sql-formatter",
       ],
+      // Finds its wasm beside its own file, which pre-bundling would move it away from.
+      exclude: ["@scalar/kotlin-fmt", "brotli-dec-wasm"],
     },
     ssr: {
       // KEEP d2 EXTERNAL. The node build locates `d2.wasm` on disk relative to

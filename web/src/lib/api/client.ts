@@ -17,6 +17,8 @@ export type CatalogEntry = components["schemas"]["CatalogEntryDto"];
 export type LessonPayload = components["schemas"]["LessonPayloadDto"];
 export type RunRequest = components["schemas"]["RunRequest"];
 export type RunResult = components["schemas"]["RunResult"];
+export type FormatRequest = components["schemas"]["FormatRequest"];
+export type FormatResult = components["schemas"]["FormatResult"];
 export type SubmitRequest = components["schemas"]["SubmitRequestDto"];
 export type SubmissionAccepted = components["schemas"]["SubmissionAcceptedDto"];
 export type SubmitAccess = components["schemas"]["SubmitAccessDto"];
@@ -223,6 +225,14 @@ export function lesson(path: string[]): Promise<LessonPayload> {
  */
 export function run(request: RunRequest): Promise<RunResult> {
   return post<RunResult>("/api/run", request);
+}
+
+/**
+ * Format one source file in the sandbox — Rust and Scala only; every other language is formatted in
+ * the browser (`lib/islands/editor/format`). Source that does not parse resolves as `rejected`.
+ */
+export function formatCode(request: FormatRequest): Promise<FormatResult> {
+  return post<FormatResult>("/api/format", request);
 }
 
 /** Submit a solution — the 202 hands back the id the poll loop watches. */

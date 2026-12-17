@@ -125,6 +125,29 @@
       ]
     },
     {
+      "_id": "req_format",
+      "_type": "request",
+      "parentId": "fld_execution",
+      "name": "POST /api/format",
+      "description": "Format one source file in the sandbox: Rust (rustfmt) and Scala (scalafmt) only, because the browser formats every other language itself. 200 { kind: formatted, source } or { kind: rejected, reason } when the source does not parse; 422 for a language it does not format, and otherwise the same 401/413/429/502/503 as a run, out of the same budget. 503 also means the sandbox image has no such formatter.",
+      "method": "POST",
+      "url": "{{ _.base_url }}/api/format",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"language\": \"rust\",\n  \"source\": \"fn main(){let x=5;println!(\\\"{}\\\",x);}\",\n  \"tabSize\": 4\n}"
+      },
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "Authorization",
+          "value": "Bearer {{ _.token }}"
+        }
+      ]
+    },
+    {
       "_id": "req_catalog_d2_board",
       "_type": "request",
       "parentId": "fld_catalog",

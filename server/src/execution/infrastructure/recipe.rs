@@ -2,16 +2,25 @@
 //! runner with NO language abstraction — compile/run orchestration lives in the adapter. The
 //! `match` is exhaustive on purpose: adding a `Language` won't compile until it gets a recipe.
 
-use crate::execution::domain::{Language, Tier};
+use std::borrow::Cow;
+
+use crate::execution::domain::{Formatter, IndentWidth, Language, Tier};
 
 pub(crate) struct Recipe {
     pub(crate) source_file: &'static str,
     pub(crate) compile: Option<&'static str>,
-    pub(crate) run: &'static str,
+    pub(crate) run: Cow<'static, str>,
     pub(crate) cpu_seconds: u64,
     pub(crate) clock_seconds: u64,
     pub(crate) memory_mib: u64,
 }
+
+/// What a format prints on stderr when the sandbox image has no such formatter. The image ships on
+/// its own pipeline, so a server can be ahead of it; without the marker, a missing binary reads
+/// as source that does not parse.
+pub(crate) const FORMATTER_MISSING: &str = "__cf_formatter_missing";
+const FORMAT_CPU: u64 = 5;
+const FORMAT_CLOCK: u64 = 10;
 
 const DEFAULT_CPU: u64 = 15;
 const DEFAULT_CLOCK: u64 = 30;
@@ -22,7 +31,7 @@ impl Recipe {
         Self {
             source_file,
             compile: None,
-            run,
+            run: Cow::Borrowed(run),
             cpu_seconds: DEFAULT_CPU,
             clock_seconds: DEFAULT_CLOCK,
             memory_mib: DEFAULT_MEMORY_MIB,
@@ -33,7 +42,7 @@ impl Recipe {
         Self {
             source_file,
             compile: Some(compile),
-            run,
+            run: Cow::Borrowed(run),
             cpu_seconds: DEFAULT_CPU,
             clock_seconds: DEFAULT_CLOCK,
             memory_mib: DEFAULT_MEMORY_MIB,
@@ -97,6 +106,43 @@ impl Recipe {
             Language::TypeScript => Self::interpreted("main.ts", "tsx main.ts"),
             Language::JavaScript => Self::interpreted("main.js", "node main.js"),
             Language::Sql => Self::interpreted("main.sql", "sqlite3 :memory: < main.sql"),
+        }
+    }
+
+    /// A format rewrites the file where it lies, then prints it. Printing from the formatter
+    /// itself is not the same: `scalafmt --stdin` answers already-formatted source with nothing
+    /// at all, which is indistinguishable from a failure. It compiles nothing, so its limits are a
+    /// fraction of a run's.
+    ///
+    /// rustfmt is given no `--edition`, because `rustc` is given none above: what compiles here
+    /// is then exactly what formats here. scalafmt's version is the image's (`SCALAFMT_VERSION`),
+    /// since it would try to download any other.
+    pub(crate) fn for_formatter(formatter: Formatter, indent: IndentWidth) -> Recipe {
+        let columns = indent.columns();
+        let (source_file, command) = match formatter {
+            Formatter::Rustfmt => (
+                "main.rs",
+                format!("rustfmt --quiet --color never --config tab_spaces={columns}"),
+            ),
+            Formatter::Scalafmt => (
+                "main.scala",
+                format!(
+                    "scalafmt --non-interactive --config-str \
+                     'version=3.11.5,runner.dialect=scala3,indent.main={columns}'"
+                ),
+            ),
+        };
+        let binary = formatter.binary();
+        Recipe {
+            source_file,
+            compile: None,
+            run: Cow::Owned(format!(
+                "command -v {binary} >/dev/null || {{ echo {FORMATTER_MISSING} >&2; exit 1; }}; \
+                 {command} {source_file} >/dev/null && cat {source_file}"
+            )),
+            cpu_seconds: FORMAT_CPU,
+            clock_seconds: FORMAT_CLOCK,
+            memory_mib: DEFAULT_MEMORY_MIB,
         }
     }
 }

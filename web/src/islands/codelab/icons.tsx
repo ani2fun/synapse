@@ -33,11 +33,6 @@ export const RESET = (
     <path d="M3 4v5h5"></path>
   </Icon>
 );
-export const FORMAT = (
-  <Icon>
-    <path d="M4 6h16M4 12h10M4 18h13"></path>
-  </Icon>
-);
 export const COPY = (
   <Icon>
     <rect x="8" y="8" width="13" height="13" rx="2"></rect>

@@ -23,6 +23,8 @@ import * as monaco from "monaco-editor/esm/vs/editor/edcore.main";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 
 import { isDark } from "../../theme";
+import { canFormat } from "./format";
+import { installFormat } from "./formatAction";
 import { HOUSE_FONT_SIZE, HOUSE_LINE_HEIGHT } from "./houseLook";
 import { CONSTANT, FUNCTION, refineNames, TYPE, VARIABLE } from "./nameColours";
 
@@ -304,9 +306,12 @@ export interface EditorHandle {
   setReadOnly: (readOnly: boolean) => void;
   /** Replace the whole buffer (the workbench's Reset-to-starter). */
   setValue: (value: string) => void;
-  /** Replace the whole buffer as ONE undoable edit (the code lab's Format), where `setValue`
-   *  would also wipe the undo history the reader may want to step back through. */
-  replaceAll: (value: string) => void;
+  /**
+   * Format Document: lay the buffer out with its language's formatter, as one undoable edit. The
+   * editor itself says what happened (`formatAction.ts`); this resolves once it has, for a button
+   * that shows it is working.
+   */
+  format: () => Promise<void>;
   /** Read the live buffer (the one-click copy overlay). */
   getValue: () => string;
   /**
@@ -379,6 +384,8 @@ export interface EditorOptions extends EditorLook {
   onToggleEdit?: () => void; // Cmd/Ctrl+E — toggle the page-local Edit unlock (lesson blocks)
   onCopy?: () => void; // Alt+C — copy the whole buffer (the code lab)
   onSave?: () => void; // Cmd/Ctrl+S — save now instead of the browser's "save page" (the code lab)
+  /** Fires after Format Document changed the buffer — for a host that sizes itself to the code. */
+  onFormatted?: () => void;
   /** Fires on every caret move and edit with the 1-indexed caret and the buffer's line count. */
   onCursor?: (line: number, column: number, lines: number) => void;
 }
@@ -486,6 +493,15 @@ export function createEditor(container: HTMLElement, opts: EditorOptions): Edito
       run: () => save(),
     });
   }
+  // The fence language, not Monaco's id, which folds C into C++.
+  let language = opts.language;
+  const format = canFormat(language)
+    ? installFormat(monaco, editor, {
+        language: () => language,
+        tabSize: () => (opts.tabSize == null ? null : (editor.getModel()?.getOptions().indentSize ?? opts.tabSize)),
+        onFormatted: opts.onFormatted,
+      })
+    : async () => {};
   if (opts.onCursor) {
     const report = opts.onCursor;
     const notify = () => {
@@ -519,15 +535,10 @@ export function createEditor(container: HTMLElement, opts: EditorOptions): Edito
       });
     },
     setValue: (value: string) => editor.setValue(value),
-    replaceAll: (value: string) => {
-      const model = editor.getModel();
-      if (!model) return;
-      editor.pushUndoStop();
-      editor.executeEdits("replace-all", [{ range: model.getFullModelRange(), text: value }]);
-      editor.pushUndoStop();
-    },
+    format,
     getValue: () => editor.getValue(),
     setLanguage: (fenceLang: string) => {
+      language = fenceLang;
       const model = editor.getModel();
       if (model) monaco.editor.setModelLanguage(model, monacoLanguage(fenceLang));
     },
