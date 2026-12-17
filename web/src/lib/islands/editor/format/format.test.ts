@@ -103,19 +103,33 @@ describe("aroundDotCommands", () => {
 });
 
 describe("readRejection", () => {
-  const source = "a\nbé\nc\nd\n";
+  const source = "a\nbé\nc€ = ;\nd\n";
   it.each([
-    ["2:17: expected operand, found '}' (and 1 more errors)", "expected operand, found '}'", 2],
-    ["1:10: error: Expecting ')'", "Expecting ')'", 1],
-    ["Unexpected token (3:9)\n> 3 | const x=;", "Unexpected token", 3],
-    ["Parse error: Unexpected \"'abc\" at line 1 column 16.\nSQL dialect used: \"sqlite\".", "Unexpected \"'abc\"", 1],
-    ["error: expected expression, found `=`\n --> /w/main.rs:3:13\n  |", "expected expression, found `=`", 3],
-    ["/w/main.scala:2: error: [dialect scala3] illegal start of simple expression\n  val", "illegal start of simple expression", 2],
+    ["2:17: expected operand, found '}' (and 1 more errors)", "expected operand, found '}'", 2, 3],
+    ["1:10: error: Expecting ')'", "Expecting ')'", 1, 2],
+    ["Unexpected token (3:9)\n> 3 | const x=;", "Unexpected token", 3, 7],
+    ["Parse error: Unexpected \"'abc\" at line 1 column 16.\nSQL dialect used: \"sqlite\".", "Unexpected \"'abc\"", 1, 2],
+    ["error: expected expression, found `;`\n --> /w/main.rs:3:6\n  |", "expected expression, found `;`", 3, 6],
+    // The caret under scalafmt's echo of the line is the only column it gives.
+    ["/w/main.scala:3: error: [dialect scala3] illegal start of simple expression\nc€ = ;\n     ^\n", "illegal start of simple expression", 3, 6],
+    ["/w/main.scala:2: error: [dialect scala3] illegal start of simple expression\n  val", "illegal start of simple expression", 2, null],
     // Byte 6 is the start of line 3: `é` is two bytes.
-    ["Expected an expression at byte range 6..7", "Expected an expression", 3],
-    ["something odd", "something odd", null],
-  ])("reads %j", (raw, reason, line) => {
-    expect(readRejection(raw, source)).toEqual({ reason, line });
+    ["Expected an expression at byte range 6..7", "Expected an expression", 3, 1],
+    ["something odd", "something odd", null, null],
+  ])("reads %j", (raw, reason, line, column) => {
+    expect(readRejection(raw, source)).toEqual({ reason, line, column });
+  });
+
+  it("converts each formatter's unit to the editor's", () => {
+    // `€` is one character, one UTF-16 unit and three bytes; the `;` after it is character 6.
+    expect(readRejection("3:8: expected operand", source).column).toBe(6); // gofmt counts bytes
+    expect(readRejection("error: x\n --> /w/main.rs:3:6", source).column).toBe(6); // rustfmt counts characters
+    expect(readRejection("x at byte range 13..14", source)).toMatchObject({ line: 3, column: 6 }); // ruff
+    expect(readRejection("error: x\n --> /w/main.rs:1:2", "😀;").column).toBe(3); // an astral char is two units
+  });
+
+  it("puts a column past the end of its line just after the line", () => {
+    expect(readRejection("1:10: unexpected end of input", "ab").column).toBe(3);
   });
 
   it("keeps the line inside the source", () => {

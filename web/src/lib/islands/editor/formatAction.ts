@@ -62,7 +62,7 @@ export function installFormat(
         return say("The code changed while it was being formatted.");
       }
       if (outcome.kind === "unchanged") return say("Already formatted.");
-      if (outcome.kind === "rejected") return reject(model, outcome.reason, outcome.line);
+      if (outcome.kind === "rejected") return reject(model, outcome.reason, outcome.line, outcome.column);
       replace(model, source, outcome.source);
       target.onFormatted?.();
       say("Formatted.");
@@ -91,10 +91,24 @@ export function installFormat(
   const beforeCaret = (model: monaco.editor.ITextModel, at: monaco.IPosition) =>
     model.getValueInRange(new api.Range(1, 1, at.lineNumber, at.column), api.editor.EndOfLinePreference.LF);
 
-  const reject = (model: monaco.editor.ITextModel, reason: string, line: number | null) => {
+  /**
+   * The span a squiggle covers: the word at `column`, one character when that is punctuation, the
+   * last character when the error sits past the end of the line, and the whole line when the
+   * formatter named no column.
+   */
+  const span = (model: monaco.editor.ITextModel, line: number, column: number | null) => {
+    const last = model.getLineMaxColumn(line);
+    if (column == null) return { start: model.getLineFirstNonWhitespaceColumn(line) || 1, end: last };
+    const at = Math.min(Math.max(column, 1), Math.max(last - 1, 1));
+    const word = model.getWordAtPosition({ lineNumber: line, column: at });
+    if (word != null && word.startColumn <= at && at < word.endColumn) return { start: word.startColumn, end: word.endColumn };
+    return { start: at, end: Math.min(at + 1, Math.max(last, at + 1)) };
+  };
+
+  const reject = (model: monaco.editor.ITextModel, reason: string, line: number | null, column: number | null) => {
     if (line == null) return say(`Not formatted: ${reason}`);
     // The squiggle outlives the bubble, which goes at the next caret move.
-    const start = model.getLineFirstNonWhitespaceColumn(line) || 1;
+    const { start, end } = span(model, line, column);
     api.editor.setModelMarkers(model, MARKERS, [
       {
         severity: api.MarkerSeverity.Error,
@@ -102,7 +116,7 @@ export function installFormat(
         startLineNumber: line,
         startColumn: start,
         endLineNumber: line,
-        endColumn: model.getLineMaxColumn(line),
+        endColumn: end,
       },
     ]);
     say(`Not formatted. Line ${line}: ${reason}`, { lineNumber: line, column: start });

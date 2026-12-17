@@ -297,6 +297,34 @@ test.describe("signed-in /code — the lab behind the gate", () => {
     await expect(editorLines(page)).toContainText("println(5)", { timeout: 30_000 });
   });
 
+  test("a sandbox formatter's error underlines the token it is about, not the line", async ({ page }) => {
+    await page.goto(LAB);
+    await expect(editorLines(page)).toContainText("greet", { timeout: 30_000 });
+    const squiggle = page.locator("[data-codelab-editor] .squiggly-error");
+    /** One character of the editor's monospace face, the unit a token-wide squiggle is measured in. */
+    const charWidth = await page
+      .locator("[data-codelab-editor] .view-line span span")
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().width / Math.max(el.textContent?.length ?? 1, 1));
+
+    // rustfmt names a line and a column.
+    await pickLanguage(page, "Rust");
+    await replaceCode(page, "fn main() { let total = ; }");
+    await page.keyboard.press("Shift+Alt+F");
+    await expect(said(page)).toContainText("Not formatted. Line 1: expected expression, found `;`", { timeout: 30_000 });
+    await expect(squiggle).toHaveCount(1);
+    expect((await squiggle.boundingBox())!.width).toBeLessThan(charWidth * 1.5);
+
+    // scalafmt names only a line, and marks the column with a caret under its echo of it.
+    await page.locator(".clab-tabs__add").click();
+    await pickLanguage(page, "Scala");
+    await replaceCode(page, "object Main {\n  def total(= 1\n}");
+    await page.keyboard.press("Shift+Alt+F");
+    await expect(said(page)).toContainText("Not formatted. Line 2:", { timeout: 30_000 });
+    await expect(squiggle).toHaveCount(1);
+    expect((await squiggle.boundingBox())!.width).toBeLessThan(charWidth * 1.5);
+  });
+
   test("a lesson's editor formats too", async ({ page }) => {
     await page.goto("/synapse/learn/smoke/structures/arrays");
     const block = page.locator(".runnable").first();
