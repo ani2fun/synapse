@@ -28,7 +28,7 @@ use tokio::sync::Semaphore;
 use crate::config::AppConfig;
 use crate::identity::domain::Username;
 use crate::identity::http::{IdentityRoutesState, LiveIdentityService, optional_user};
-use crate::listen::narrate::Narrator;
+use crate::listen::narrate::{Narrator, Places};
 use crate::listen::{
     AudioCache, KokoroEngine, ListenError, Narration, PostgresListenAllowlist, Tickets, spawn_sweeper,
 };
@@ -70,9 +70,10 @@ impl ListenRoutesState {
 /// The routes-state, or `None` when no speech engine is configured — which leaves every
 /// `/api/listen` route and its admin allowlist unmounted, so the lesson page offers nothing.
 ///
-/// Two separate bounds, because they answer different questions. `streams` caps CONNECTIONS:
-/// two per reader (a browser often opens a media URL twice — a probe, then the real fetch) and
-/// four in total. `synth_gate` caps the ENGINE at one synthesis: measured on wk-1, one Kokoro
+/// Two separate bounds, because they answer different questions. `streams` caps the readers
+/// waiting on the engine: two per reader (a browser often opens a media URL twice — a probe, then
+/// the real fetch) and four in total, each place held only while a unit is synthesised, so a
+/// paused player holds none. `synth_gate` caps the ENGINE at one synthesis: measured on wk-1, one Kokoro
 /// instance runs at ~2× realtime on two cores, which keeps ahead of exactly one listener.
 pub fn routes_state(
     cfg: &AppConfig,
@@ -260,38 +261,24 @@ pub(crate) async fn play(State(state): State<ListenRoutesState>, Path(file): Pat
         )
         .into_response();
     };
-    let hold = match state.streams.admit(owner.as_str()) {
-        Ok(hold) => hold,
-        Err(Refused::CallerBusy { limit }) => {
-            return reject(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Already listening",
-                Some(format!("At most {limit} stream(s) at once")),
-                Some("Stop the other one first"),
-            )
-            .into_response();
-        }
-        Err(Refused::SandboxBusy) => {
-            return reject(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The speech engine is busy",
-                None,
-                Some("Try again in a minute"),
-            )
-            .into_response();
-        }
-    };
+    if let Err(refused) = still_listed(&state, id, &owner).await {
+        return refused.into_response();
+    }
     let narrator = state.narrator();
-    let first = match narrator.unit(&narration, 0).await {
-        Ok(audio) => audio,
-        Err(error) => {
-            tracing::warn!(%error, user = %owner, "listen: first unit failed");
-            return to_error(&error).into_response();
-        }
+    let first = match narrator.cached(&narration, 0).await {
+        Some(audio) => audio,
+        None => match first_unit(&state, &narrator, &narration, &owner).await {
+            Ok(audio) => audio,
+            Err(refused) => return refused.into_response(),
+        },
     };
     tracing::info!(user = %owner, units = narration.units.len(), "GET /api/listen: streaming");
     let head = futures_util::stream::once(async move { Ok::<_, std::io::Error>(first) });
-    let rest = narrator.stream(narration, 1, hold);
+    let places = Places {
+        admission: Arc::clone(&state.streams),
+        reader: owner.as_str().to_owned(),
+    };
+    let rest = narrator.stream(narration, 1, places);
     let body = Body::from_stream(futures_util::StreamExt::chain(head, rest));
     (
         [
@@ -303,6 +290,56 @@ pub(crate) async fn play(State(state): State<ListenRoutesState>, Path(file): Pat
         body,
     )
         .into_response()
+}
+
+/// A ticket renews itself for as long as its page plays, so the listen list is asked again on
+/// every use: a reader taken off it loses the ticket at once rather than when it lapses.
+async fn still_listed(state: &ListenRoutesState, ticket: &str, owner: &Username) -> Result<(), Reject> {
+    if state
+        .allowlist
+        .is_allowed(owner)
+        .await
+        .map_err(|e| to_error(&e))?
+    {
+        return Ok(());
+    }
+    state.tickets.revoke(ticket);
+    tracing::info!(user = %owner, "listen: ticket withdrawn, the reader is no longer listed");
+    Err(to_error(&ListenError::NotAllowed(owner.as_str().to_owned())))
+}
+
+/// The first unit, when the engine must say it. Refused at once when the reader or the engine
+/// has no room, so the player hears why before anything plays; the place is given back as soon
+/// as the unit is said.
+async fn first_unit(
+    state: &ListenRoutesState,
+    narrator: &Narrator<KokoroEngine>,
+    narration: &Narration,
+    owner: &Username,
+) -> Result<axum::body::Bytes, Reject> {
+    let _place = match state.streams.admit(owner.as_str()) {
+        Ok(place) => place,
+        Err(Refused::CallerBusy { limit }) => {
+            return Err(reject(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Already listening",
+                Some(format!("At most {limit} stream(s) at once")),
+                Some("Stop the other one first"),
+            ));
+        }
+        Err(Refused::SandboxBusy) => {
+            return Err(reject(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The speech engine is busy",
+                None,
+                Some("Try again in a minute"),
+            ));
+        }
+    };
+    narrator.unit(narration, 0).await.map_err(|error| {
+        tracing::warn!(%error, user = %owner, "listen: first unit failed");
+        to_error(&error)
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -323,6 +360,7 @@ pub(crate) struct MarksQuery {
     ),
     responses(
         (status = 200, description = "Durations of the units synthesised so far", body = ListenMarksDto),
+        (status = 403, description = "The reader is no longer on the listen list; the ticket is withdrawn", body = ApiError),
         (status = 404, description = "The ticket lapsed", body = ApiError)
     )
 )]
@@ -331,7 +369,7 @@ pub(crate) async fn marks(
     Path(ticket): Path<String>,
     Query(query): Query<MarksQuery>,
 ) -> Result<Json<ListenMarksDto>, Reject> {
-    let Some((_, narration)) = state.tickets.redeem(&ticket) else {
+    let Some((owner, narration)) = state.tickets.redeem(&ticket) else {
         return Err(reject(
             StatusCode::NOT_FOUND,
             "This listen has expired",
@@ -339,6 +377,7 @@ pub(crate) async fn marks(
             None,
         ));
     };
+    still_listed(&state, &ticket, &owner).await?;
     let durations = state
         .narrator()
         .durations(&narration, query.from, MARKS_PAGE)
