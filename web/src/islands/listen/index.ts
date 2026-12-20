@@ -51,5 +51,14 @@ async function probe(): Promise<void> {
   }
 }
 
-void probe();
-window.addEventListener(AUTH_CHANGED, () => void probe());
+// One probe at a time. The page's own and the one a settled sign-in asks for can be in flight
+// together, and nothing orders their answers: two that are both told "live" would each mount a
+// player, and an anonymous "gated" landing last would cover a live one. Queued, each probe finds
+// the mode the one before it decided.
+let asking: Promise<void> = Promise.resolve();
+function ask(): void {
+  asking = asking.catch(() => {}).then(probe);
+}
+
+ask();
+window.addEventListener(AUTH_CHANGED, ask);
