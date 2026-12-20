@@ -210,13 +210,14 @@ async fn the_satellite_takes_over_at_the_identical_url_once_the_monorepo_lets_go
     );
     let mounted = MountedSources::new(vec![SourceRoot::new(PRIMARY_SOURCE_ID, primary.path())]);
     let placements = Placements::default();
+    let audiences = Audiences::default();
     let sync = ContentSync::new(
         Arc::clone(&registry),
         Arc::clone(&fetcher),
         ContentCache::new(cache.path()),
         mounted.clone(),
         placements.clone(),
-        Audiences::default(),
+        audiences.clone(),
         MountOrder::pinned(
             vec![SourceRoot::new(PRIMARY_SOURCE_ID, primary.path())],
             Vec::new(),
@@ -225,7 +226,8 @@ async fn the_satellite_takes_over_at_the_identical_url_once_the_monorepo_lets_go
     let catalog = CatalogService::with_placements(
         FileSystemContentRepository::mounted(mounted.clone(), true),
         placements.clone(),
-    );
+    )
+    .with_audiences(audiences);
 
     // ── 1. Register and sync while BOTH copies exist. Nothing may change for readers.
     sync.tick().await;
@@ -476,4 +478,45 @@ async fn a_rate_limited_source_is_left_alone_until_its_window_has_passed() {
     assert_eq!(row.last_sha.as_deref(), Some("abc1234"));
     assert_eq!(row.last_error, None);
     assert!(cache.path().join("java-guide/current/book.json").exists());
+}
+
+/// Fetching can take minutes, and the answer to "who may read this" is already known when it
+/// starts. A source an admin has just made private must not stay public until the download ends.
+#[tokio::test]
+async fn an_audience_is_published_before_anything_is_fetched() {
+    struct Watching {
+        audiences: Audiences,
+        private_while_fetching: Mutex<Option<bool>>,
+    }
+    impl ContentFetcher for Watching {
+        async fn fetch(&self, _: &str, _: &str, _: Option<&str>) -> Result<Fetched, FetchError> {
+            let private = self.audiences.of("java-guide").is_private();
+            *self.private_while_fetching.lock().unwrap() = Some(private);
+            Ok(Fetched::Unchanged)
+        }
+    }
+
+    let cache = tempfile::tempdir().unwrap();
+    let mut private = record(&["programming-languages"]);
+    private.audience = Audience::Private {
+        readers: std::collections::BTreeSet::new(),
+    };
+    // What the previous tick left behind: the same source, public.
+    let audiences = Audiences::default();
+    audiences.publish(std::iter::once(("java-guide".to_owned(), Audience::Public)).collect());
+    let fetcher = Arc::new(Watching {
+        audiences: audiences.clone(),
+        private_while_fetching: Mutex::new(None),
+    });
+    let sync = ContentSync::new(
+        Arc::new(FakeRegistry::with(private)),
+        Arc::clone(&fetcher),
+        ContentCache::new(cache.path()),
+        MountedSources::new(Vec::new()),
+        Placements::default(),
+        audiences,
+        MountOrder::pinned(Vec::new(), Vec::new()),
+    );
+    sync.tick().await;
+    assert_eq!(*fetcher.private_while_fetching.lock().unwrap(), Some(true));
 }

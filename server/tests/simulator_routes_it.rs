@@ -135,6 +135,7 @@ async fn probing_covers_every_mounted_source_primary_first() {
         SourceRoot::new(PRIMARY_SOURCE_ID, primary.path()),
         SourceRoot::new("system-design-guide", satellite.path()),
     ]);
+    deps.audiences = common::public_sources(&["system-design-guide"]);
     let app = synapse_server::app(deps);
 
     let dup = get(app.clone(), "/simulators/osi/").await;
