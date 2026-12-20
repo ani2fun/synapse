@@ -28,7 +28,14 @@ export SYNAPSE_API_URL="http://127.0.0.1:${SYNAPSE_PORT}"
 
 # The sidecar listens where SYNAPSE_ASTRO_URL points (:4321 by the image's ENV
 # default); the two MUST agree or the proxy talks to no one.
-HOST=127.0.0.1 PORT=4321 node /app/web/server/entry.mjs &
+#
+# Node's heap is capped. Both processes share the container's memory limit (256Mi
+# in production), and V8 sizes its heap from what the machine has, not from that
+# limit: left alone, the sidecar can grow until the kernel kills the container with
+# the server in it. Past the cap Node collects harder, and only fails itself.
+# SYNAPSE_NODE_HEAP_MB moves the cap with the limit.
+NODE_HEAP_MB="${SYNAPSE_NODE_HEAP_MB:-96}"
+HOST=127.0.0.1 PORT=4321 node --max-old-space-size="$NODE_HEAP_MB" /app/web/server/entry.mjs &
 SIDECAR_PID=$!
 /app/synapse-server &
 SERVER_PID=$!
