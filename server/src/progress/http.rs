@@ -16,6 +16,7 @@ use synapse_shared::submission::DeleteResultDto;
 
 use crate::catalog::http::{LiveCatalogService, require_readable_lesson};
 use crate::identity::http::LiveIdentityService;
+use crate::platform::rate_limiter::{RateLimiter, writes_refused};
 use crate::progress::{PostgresProblemProgress, ProblemProgressStore, ProgressError};
 
 #[derive(Clone)]
@@ -24,6 +25,8 @@ pub struct ProgressRoutesState {
     pub identity: Arc<LiveIdentityService>,
     /// Asked before a mark: only a lesson that exists and that the reader may open is stored.
     pub catalog: Arc<LiveCatalogService>,
+    /// The write budget all three per-reader stores share, one per account.
+    pub writes: Arc<RateLimiter>,
 }
 
 type ApiResult<T> = Result<(StatusCode, Json<T>), (StatusCode, Json<ApiError>)>;
@@ -61,6 +64,22 @@ fn needs_token(verb: &str) -> (StatusCode, Json<ApiError>) {
     )
 }
 
+/// The signed-in caller of a write, within their write budget (`platform::rate_limiter`).
+async fn writer(
+    state: &ProgressRoutesState,
+    headers: &HeaderMap,
+    verb: &str,
+) -> Result<crate::identity::domain::AuthenticatedUser, (StatusCode, Json<ApiError>)> {
+    let Some(user) = caller_user(state, headers).await? else {
+        return Err(needs_token(verb));
+    };
+    state
+        .writes
+        .consume_authenticated(&user.id.0)
+        .map_err(writes_refused)?;
+    Ok(user)
+}
+
 fn store_error(error: &ProgressError) -> (StatusCode, Json<ApiError>) {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -82,6 +101,7 @@ fn store_error(error: &ProgressError) -> (StatusCode, Json<ApiError>) {
     responses(
         (status = 200, description = "Marked complete; the caller's completed paths", body = ProgressListDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 429, description = "Over the write budget", body = ApiError),
         (status = 404, description = "No lesson there that the caller may read", body = ApiError),
         (status = 500, description = "Store failed", body = ApiError)
     )
@@ -91,9 +111,7 @@ pub(crate) async fn mark_progress(
     headers: HeaderMap,
     Json(request): Json<MarkProgressRequestDto>,
 ) -> ApiResult<ProgressListDto> {
-    let Some(user) = caller_user(&state, &headers).await? else {
-        return Err(needs_token("Saving progress"));
-    };
+    let user = writer(&state, &headers, "Saving progress").await?;
     let segments: Vec<String> = request
         .path
         .split('/')
@@ -152,6 +170,7 @@ pub(crate) async fn list_progress(
     responses(
         (status = 200, description = "Un-marked; the caller's remaining completed paths", body = ProgressListDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 429, description = "Over the write budget", body = ApiError),
         (status = 500, description = "Store failed", body = ApiError)
     )
 )]
@@ -160,9 +179,7 @@ pub(crate) async fn unmark_progress(
     headers: HeaderMap,
     Path(path): Path<String>,
 ) -> ApiResult<ProgressListDto> {
-    let Some(user) = caller_user(&state, &headers).await? else {
-        return Err(needs_token("Un-marking progress"));
-    };
+    let user = writer(&state, &headers, "Un-marking progress").await?;
     state
         .progress
         .unmark(&user.id.0, &path)
@@ -183,6 +200,7 @@ pub(crate) async fn unmark_progress(
     responses(
         (status = 200, description = "Progress cleared", body = DeleteResultDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 429, description = "Over the write budget", body = ApiError),
         (status = 500, description = "Store failed", body = ApiError)
     )
 )]
@@ -190,9 +208,7 @@ pub(crate) async fn reset_progress(
     State(state): State<ProgressRoutesState>,
     headers: HeaderMap,
 ) -> ApiResult<DeleteResultDto> {
-    let Some(user) = caller_user(&state, &headers).await? else {
-        return Err(needs_token("Resetting progress"));
-    };
+    let user = writer(&state, &headers, "Resetting progress").await?;
     match state.progress.reset_for(&user.id.0).await {
         Ok(deleted) => Ok((StatusCode::OK, Json(DeleteResultDto { deleted }))),
         Err(error) => Err(store_error(&error)),

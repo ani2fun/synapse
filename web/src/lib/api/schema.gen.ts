@@ -2510,6 +2510,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description Over the write budget */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description Store failed */
             500: {
                 headers: {
@@ -2541,6 +2550,15 @@ export interface operations {
             };
             /** @description Anonymous */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Over the write budget */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2600,6 +2618,15 @@ export interface operations {
             };
             /** @description Unknown entry */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Over the write budget */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3190,6 +3217,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description Over the write budget */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description Store failed */
             500: {
                 headers: {
@@ -3221,6 +3257,15 @@ export interface operations {
             };
             /** @description Anonymous */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Over the write budget */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3299,6 +3344,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description Over the write budget */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description Store failed */
             500: {
                 headers: {
@@ -3330,6 +3384,15 @@ export interface operations {
             };
             /** @description Anonymous */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Over the write budget */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3371,6 +3434,15 @@ export interface operations {
             };
             /** @description Anonymous */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Over the write budget */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
