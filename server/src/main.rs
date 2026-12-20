@@ -323,9 +323,10 @@ fn submit_service(
 ) -> Arc<synapse_server::submission::http::LiveSubmitSolution> {
     Arc::new(SubmitSolution::new(
         Arc::new(PostgresSubmissionRepository::new(pool)),
-        Arc::new(FsProblemTests::with_placements(
+        Arc::new(FsProblemTests::mounted(
             content.repository(cfg.auto_reload),
             content.placements.clone(),
+            content.audiences.clone(),
         )),
         Arc::clone(runner),
         Arc::clone(allowlist),

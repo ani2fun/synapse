@@ -5,7 +5,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::catalog::application::Audience;
 use crate::catalog::domain::content_tree::{BookMeta, ContentEntry, PRIMARY_SOURCE_ID, SourceTree};
+
+use crate::identity::domain::Username;
 
 use super::*;
 
@@ -75,7 +78,11 @@ async fn the_sidecar_is_found_through_the_walker_map() {
             SUITE.to_owned(),
         ),
     ]));
-    let suite = tests.suite_for(&path()).await.unwrap().unwrap();
+    let suite = tests
+        .suite_for(&path(), SuiteReader::Submitter(None))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(suite.cases.len(), 1);
 }
 
@@ -85,7 +92,13 @@ async fn no_sidecar_and_no_fence_is_not_a_problem() {
         "01-learn/02-dsa/03-two-sum.md".to_owned(),
         "just prose".to_owned(),
     )]));
-    assert_eq!(tests.suite_for(&path()).await.unwrap(), None);
+    assert_eq!(
+        tests
+            .suite_for(&path(), SuiteReader::Submitter(None))
+            .await
+            .unwrap(),
+        None
+    );
 }
 
 #[tokio::test]
@@ -96,7 +109,11 @@ async fn the_fence_is_the_fallback_but_the_sidecar_wins() {
         with_fence.clone(),
     )]));
     assert!(
-        tests.suite_for(&path()).await.unwrap().is_some(),
+        tests
+            .suite_for(&path(), SuiteReader::Submitter(None))
+            .await
+            .unwrap()
+            .is_some(),
         "fence is the suite"
     );
 
@@ -105,7 +122,11 @@ async fn the_fence_is_the_fallback_but_the_sidecar_wins() {
         ("01-learn/02-dsa/03-two-sum.md".to_owned(), with_fence),
         ("01-learn/02-dsa/03-two-sum.tests.json".to_owned(), other_suite),
     ]));
-    let suite = tests.suite_for(&path()).await.unwrap().unwrap();
+    let suite = tests
+        .suite_for(&path(), SuiteReader::Submitter(None))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(suite.cases[0].args["n"], "9", "the sidecar wins over the fence");
 }
 
@@ -124,7 +145,10 @@ async fn an_undecodable_suite_is_a_loud_invalid_suite() {
             "```testcases\nnot json\n```".to_owned(),
         )]),
     ] {
-        let err = content(files).suite_for(&path()).await.unwrap_err();
+        let err = content(files)
+            .suite_for(&path(), SuiteReader::Submitter(None))
+            .await
+            .unwrap_err();
         assert!(matches!(err, SubmissionError::InvalidSuite { .. }));
     }
 }
@@ -133,5 +157,43 @@ async fn an_undecodable_suite_is_a_loud_invalid_suite() {
 async fn an_unknown_lesson_is_not_a_problem() {
     let tests = content(BTreeMap::new());
     let missing = vec!["learn".to_owned(), "nope".to_owned()];
-    assert_eq!(tests.suite_for(&missing).await.unwrap(), None);
+    assert_eq!(
+        tests
+            .suite_for(&missing, SuiteReader::Submitter(None))
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+/// A failing case comes back with its arguments and its answer, so a suite is as private as the
+/// book it belongs to. The sweep settles rows for nobody in particular and still counts the cases.
+#[tokio::test]
+async fn a_private_books_suite_is_read_for_its_readers_and_for_the_judge() {
+    let reader = Username::parse("ada").expect("a fixture names somebody");
+    let stranger = Username::parse("tester").expect("a fixture names somebody");
+    let tests = FsProblemTests {
+        audiences: Audiences::pinned(BTreeMap::from([(
+            PRIMARY_SOURCE_ID.to_owned(),
+            Audience::Private {
+                readers: std::collections::BTreeSet::from([reader.clone()]),
+            },
+        )])),
+        ..content(BTreeMap::from([
+            ("01-learn/02-dsa/03-two-sum.md".to_owned(), "prose".to_owned()),
+            (
+                "01-learn/02-dsa/03-two-sum.tests.json".to_owned(),
+                SUITE.to_owned(),
+            ),
+        ]))
+    };
+    for (who, expected) in [
+        (SuiteReader::Submitter(Some(&reader)), true),
+        (SuiteReader::Submitter(Some(&stranger)), false),
+        (SuiteReader::Submitter(None), false),
+        (SuiteReader::Judge, true),
+    ] {
+        let found = tests.suite_for(&path(), who).await.unwrap().is_some();
+        assert_eq!(found, expected, "{who:?}");
+    }
 }

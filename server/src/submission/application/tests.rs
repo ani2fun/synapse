@@ -85,7 +85,11 @@ impl SubmissionRepository for FakeRepo {
 struct FakeTests(Option<TestSpec>);
 
 impl ProblemTests for FakeTests {
-    async fn suite_for(&self, _path: &[String]) -> Result<Option<TestSpec>, SubmissionError> {
+    async fn suite_for(
+        &self,
+        _path: &[String],
+        _reader: SuiteReader<'_>,
+    ) -> Result<Option<TestSpec>, SubmissionError> {
         Ok(self.0.clone())
     }
 }

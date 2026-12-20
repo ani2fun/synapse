@@ -10,9 +10,9 @@ use std::sync::LazyLock;
 use regex::Regex;
 use synapse_shared::execution::TestSpec;
 
-use crate::catalog::application::{ContentError, ContentRepository, Placements};
+use crate::catalog::application::{Audiences, ContentError, ContentRepository, Placements, Viewer};
 use crate::catalog::domain::{merge, resolver};
-use crate::submission::application::{ProblemTests, SubmissionError};
+use crate::submission::application::{ProblemTests, SubmissionError, SuiteReader};
 
 static TESTCASES_FENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)```testcases\s*\n(.*?)```").unwrap_or_else(|e| unreachable!("static regex: {e}"))
@@ -23,20 +23,40 @@ pub struct FsProblemTests<R> {
     /// The same handle the catalog resolves through: a satellite's lesson path includes the
     /// grouping its placement gives it, so resolving without this finds nothing.
     placements: Placements,
+    /// The same handle the catalog gates on, so a suite is as private as the book around it.
+    audiences: Audiences,
 }
 
 impl<R> FsProblemTests<R> {
+    /// Over a single public checkout.
     pub fn new(repo: R) -> Self {
-        Self::with_placements(repo, Placements::default())
+        Self::mounted(repo, Placements::default(), Audiences::default())
     }
 
-    pub fn with_placements(repo: R, placements: Placements) -> Self {
-        Self { repo, placements }
+    pub fn mounted(repo: R, placements: Placements, audiences: Audiences) -> Self {
+        Self {
+            repo,
+            placements,
+            audiences,
+        }
+    }
+
+    fn may_read(&self, source_id: &str, reader: SuiteReader<'_>) -> bool {
+        let viewer = match reader {
+            SuiteReader::Judge => return true,
+            SuiteReader::Submitter(Some(name)) => Viewer::User(name.clone()),
+            SuiteReader::Submitter(None) => Viewer::Anonymous,
+        };
+        self.audiences.of(source_id).admits(&viewer)
     }
 }
 
 impl<R: ContentRepository> ProblemTests for FsProblemTests<R> {
-    async fn suite_for(&self, lesson_path: &[String]) -> Result<Option<TestSpec>, SubmissionError> {
+    async fn suite_for(
+        &self,
+        lesson_path: &[String],
+        reader: SuiteReader<'_>,
+    ) -> Result<Option<TestSpec>, SubmissionError> {
         let joined = lesson_path.join("/");
         let sources = self.repo.load_sources().await.map_err(|e| content_failed(&e))?;
         let walk = merge::assemble(&sources, &self.placements.snapshot())
@@ -51,6 +71,11 @@ impl<R: ContentRepository> ProblemTests for FsProblemTests<R> {
         else {
             return Ok(None);
         };
+        if !self.may_read(&file.source_id, reader) {
+            // The same answer as a lesson that is no problem: a refusal would say that it is one.
+            tracing::info!(path = %joined, "suite withheld — the book is private to other readers");
+            return Ok(None);
+        }
 
         // Tier 1 — the sidecar is authoritative.
         let suite = file.sidecar(".tests.json");

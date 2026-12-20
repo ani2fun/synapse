@@ -105,11 +105,23 @@ pub trait SubmissionRepository: Send + Sync {
     ) -> impl Future<Output = Result<Vec<Submission>, SubmissionError>> + Send;
 }
 
-/// Where a problem's hidden suite comes from (`ProblemTests`) — `None` = not a problem.
+/// On whose behalf a suite is read.
+#[derive(Debug, Clone, Copy)]
+pub enum SuiteReader<'a> {
+    /// Whoever is submitting; `None` is an anonymous caller. They are judged only against a book
+    /// they may read, because a failing case comes back with its arguments and its answer.
+    Submitter(Option<&'a Username>),
+    /// The server itself, which counts the cases of a row it is settling.
+    Judge,
+}
+
+/// Where a problem's hidden suite comes from (`ProblemTests`) — `None` = not a problem, or not one
+/// this reader may know about.
 pub trait ProblemTests: Send + Sync {
     fn suite_for(
         &self,
         lesson_path: &[String],
+        reader: SuiteReader<'_>,
     ) -> impl Future<Output = Result<Option<TestSpec>, SubmissionError>> + Send;
 }
 
@@ -220,7 +232,10 @@ where
         let joined = lesson_path.join("/");
         let spec = self
             .tests
-            .suite_for(&lesson_path)
+            .suite_for(
+                &lesson_path,
+                SuiteReader::Submitter(submitter.as_ref().map(|s| &s.username)),
+            )
             .await?
             .ok_or(SubmissionError::NotAProblem(joined))?;
         let submission = Submission {
@@ -286,7 +301,7 @@ where
             // presentation only, so a lookup failure must not stop the sweep.
             let total = self
                 .tests
-                .suite_for(&submission.lesson_path)
+                .suite_for(&submission.lesson_path, SuiteReader::Judge)
                 .await
                 .ok()
                 .flatten()
