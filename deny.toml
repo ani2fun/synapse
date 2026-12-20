@@ -42,38 +42,6 @@ yanked = "deny"
 # becomes a hard error, since the channel is pinned.
 unmaintained = "workspace"
 ignore = [
-  # RUSTSEC-2023-0071 — Marvin Attack: a timing sidechannel in `rsa`, reachable only through
-  # PRIVATE-key operations, and with no fixed version to upgrade to ("No safe upgrade is
-  # available"). It arrives under `jsonwebtoken`'s `rust_crypto` backend.
-  #
-  # Ignored because the vulnerable operation is one this server never performs. `jwks.rs` only
-  # ever calls `decode`, verifying against Keycloak's PUBLIC JWKS; no RSA private key exists in
-  # the image, in config, or in any environment variable. The single place that signs is
-  # `server/tests/common`, with a committed test-only key, in-process, against no attacker.
-  #
-  # The alternative was the `aws_lc_rs` backend, which is clean here but compiles AWS-LC from C
-  # on every cold build and needs cmake added to the builder — paid on every CI run, against a
-  # 20-minute budget, to close a hole this shape of usage does not open.
-  #
-  # This buys the fix for GHSA-h395-gr6q-cpjc, jsonwebtoken 9's type confusion leading to
-  # authorization bypass — which IS on the path this server runs, on every authenticated request.
-  #
-  # Revisit when `rsa` ships a fixed release: drop this entry, do not widen it.
-  "RUSTSEC-2023-0071",
-
-  # RUSTSEC-2026-0387 — timing variability in `crypto-bigint` 0.5 operations meant to be
-  # constant-time. The fix is 0.7.6, which `elliptic-curve` 0.13 cannot take, so no lockfile
-  # update reaches it. It arrives under the same `rust_crypto` backend, through `p256` and `p384`.
-  #
-  # Ignored for the same reason as the entry above, and more strongly. A timing sidechannel
-  # leaks a SECRET operand, and this server holds none: `jwks.rs` pins `Algorithm::RS256` and
-  # only verifies against Keycloak's PUBLIC JWKS, so the elliptic-curve code is linked but never
-  # executed, not even on public data. `aws_lc_rs` stays rejected for the cost stated above.
-  #
-  # Revisit when `jsonwebtoken`'s `rust_crypto` backend moves to `elliptic-curve` 0.14 /
-  # `crypto-bigint` 0.7: drop this entry, do not widen it.
-  "RUSTSEC-2026-0387",
-
   # RUSTSEC-2026-0543 — `chrono` is unmaintained (an `unmaintained` notice, not a vulnerability:
   # no known flaw, "No safe upgrade is available"). It is a WORKSPACE dependency — the server
   # stores and serialises timestamps with it, and sqlx's `chrono` feature maps Postgres
@@ -87,19 +55,6 @@ ignore = [
   # Revisit with that migration: drop this entry when `cargo tree -i chrono` comes back empty.
   "RUSTSEC-2026-0543",
 
-  # RUSTSEC-2026-0620 — `curve25519-dalek`'s AVX-512 backend can compute a scalar
-  # multiplication on an attacker-chosen point incorrectly. The fix is 5.1.0, which
-  # `ed25519-dalek` 2.2 (`curve25519-dalek = "^4"`) cannot take, so no lockfile update reaches
-  # it. It arrives under the same `rust_crypto` backend: `jsonwebtoken` → `ed25519-dalek`.
-  #
-  # Ignored because neither half of the condition holds. On 4.x the AVX-512 backend is selected
-  # only when the crate is compiled with NIGHTLY, and `rust-toolchain.toml` pins stable. And the
-  # code is linked but never executed: `jwks.rs` pins `Algorithm::RS256`, so no EdDSA token is
-  # ever verified. `aws_lc_rs` stays rejected for the cost stated above.
-  #
-  # Revisit when `ed25519-dalek` releases on `curve25519-dalek` 5.1+: drop this entry, do not
-  # widen it.
-  "RUSTSEC-2026-0620",
 ]
 
 # ── licences ──────────────────────────────────────────────────────────────────
