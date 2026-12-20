@@ -572,3 +572,41 @@ async fn a_proposal_in_a_repository_no_longer_configured_is_settled_and_a_new_on
         .unwrap();
     assert_eq!(old.state(), EditRequestState::Closed);
 }
+
+// ── a dry-run proposal once a real forge is configured ────────────────────────
+
+#[tokio::test]
+async fn a_dry_run_proposal_is_not_revised_once_a_real_forge_is_configured() {
+    use crate::authoring::domain::{EditRequest, EditRequestId, ProposalLocation};
+
+    // A row the dry run left: a branch, no pull request.
+    let h = harness();
+    let dry = EditRequest::opened(
+        EditRequestId(uuid::Uuid::new_v4()),
+        "ani2fun".to_owned(),
+        ProposalLocation {
+            lesson_path: PAGE.to_owned(),
+            file_path: "book/intro.md".to_owned(),
+            repo: "ani2fun/synapse-content".to_owned(),
+            branch: format!("edit/ani2fun/{PAGE}"),
+        },
+        1,
+        chrono::Utc::now(),
+    );
+    h.repo.save(&dry).await.unwrap();
+
+    let proposal = h
+        .service
+        .propose(Some(&ani2fun()), &page(), EDITED, &base(), None)
+        .await
+        .unwrap();
+
+    assert!(!proposal.reused, "a real pull request is opened");
+    assert!(proposal.request.pull_request().is_some());
+    assert_eq!(proposal.request.attempt(), 2);
+    assert_eq!(
+        h.repo.all()[0].state(),
+        EditRequestState::Closed,
+        "the dry-run row is settled"
+    );
+}

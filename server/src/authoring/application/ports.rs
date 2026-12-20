@@ -214,6 +214,9 @@ impl ForgePrState {
     }
 }
 
+/// The `mode` of the forge that opens no pull requests: where no token is configured.
+pub const DRY_RUN: &str = "dry-run";
+
 /// The git host (`ContentForge`). `github` in production, `dry-run` where no token is configured.
 pub trait ContentForge: Send + Sync {
     /// Which adapter answered — surfaced to the client so a dry run never reads as a real
