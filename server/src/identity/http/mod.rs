@@ -36,12 +36,16 @@ pub fn routes(state: IdentityRoutesState) -> Router {
 }
 
 /// The bearer, if the caller sent one.
+///
+/// The scheme is case-insensitive (RFC 9110 §11.1): `bearer x` is the same credential as
+/// `Bearer x`, and must not be served as anonymous. A present but empty token is still a
+/// bearer, so it fails verification rather than passing as no credential at all.
 pub fn bearer(headers: &HeaderMap) -> Option<String> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::to_owned)
+    let value = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    scheme
+        .eq_ignore_ascii_case("bearer")
+        .then(|| token.trim_start_matches(' ').to_owned())
 }
 
 /// `InvalidToken`→401 · `VerifierUnavailable`→503 — every consumer re-states this mapping.
@@ -166,3 +170,6 @@ pub(crate) async fn get_auth_config(State(state): State<IdentityRoutesState>) ->
         )),
     }
 }
+
+#[cfg(test)]
+mod tests;
