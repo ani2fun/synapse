@@ -15,6 +15,7 @@ pub mod listen;
 pub mod notes;
 pub mod platform;
 pub mod progress;
+pub mod shutdown;
 pub mod submission;
 pub mod tutoring;
 

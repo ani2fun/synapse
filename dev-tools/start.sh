@@ -35,8 +35,21 @@ SERVER_PID=$!
 
 # Half-alive is the worst state: one process gone and every page is a 502 forever,
 # while the orchestrator only restarts a container that EXITS. So EITHER death ends
-# the whole container (`wait -n`), and the trap reaps whichever half is still up.
-# The TERM/INT trap turns an orchestrator stop into a clean exit so the EXIT trap runs.
+# the whole container (`wait -n`), and the EXIT trap reaps whichever half is still up.
 trap 'kill "$SIDECAR_PID" "$SERVER_PID" 2>/dev/null || true' EXIT
-trap 'exit 0' TERM INT
+
+# A stop DRAINS rather than cuts. This script is PID 1, and the container ends the
+# moment it exits, so it waits: the server gets the TERM, stops taking connections and
+# finishes the requests in flight (up to its own drain limit), and the sidecar it
+# proxies pages to stays up until the server is gone. A second TERM is ignored; the
+# kubelet's KILL at the end of the grace period still ends everything.
+drain() {
+  trap '' TERM INT
+  kill -TERM "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  kill -TERM "$SIDECAR_PID" 2>/dev/null || true
+  wait "$SIDECAR_PID" 2>/dev/null || true
+  exit 0
+}
+trap drain TERM INT
 wait -n

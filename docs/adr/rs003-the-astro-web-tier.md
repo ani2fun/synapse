@@ -28,7 +28,7 @@ response; interactivity hydrates as lazy, per-feature islands.
 | Viz | The pure engine + renderers + Visualise modal stay Rust, as the standalone `viz-wasm` crate — a lazy 288 KiB gz bundle loaded only when a page has widgets or a viz-hinted workbench |
 | Heavy libraries | Monaco, keycloak-js, mermaid, d2 — all lazy chunks behind loaders |
 | Budgets | Per PAGE, not per bundle: gzip-sum of what each page kind's HTML loads eagerly, gated in CI against a live serve (250 KiB; measured 42/47/48/11) |
-| Runtime | One container, two processes (`start.sh`, `wait -n` — either death kills the pod); `SYNAPSE_ASTRO_URL` empty → the server runs alone |
+| Runtime | One container, two processes (`start.sh`, `wait -n` — either death kills the pod; a stop drains the server for up to 20 s before the sidecar stops); `SYNAPSE_ASTRO_URL` empty → the server runs alone |
 | Testing | Pure logic ported to vitest test-for-test; the Playwright suite is the view-parity harness and runs against the production-shaped serve |
 
 ### What deliberately did not change

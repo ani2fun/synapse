@@ -19,6 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: dev-tools/check-conventions.sh
+      # The image entrypoint drains on a stop and ends the container on a crash (stand-ins, ~5 s).
+      - run: dev-tools/check-start-drains.sh
 
   # ── What changed (step 48) ────────────────────────────────────────────────────
   # Since step 44 a green push to main ships to the cluster unattended, and there was no
