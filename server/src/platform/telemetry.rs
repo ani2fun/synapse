@@ -19,6 +19,33 @@ use tracing::Level;
 /// out so a user reporting a failure can quote the id from their own response headers.
 const REQUEST_ID: &str = "x-request-id";
 
+/// The longest caller-supplied id kept. A UUID is 36 characters; 64 leaves room for a trace id
+/// with a prefix.
+const REQUEST_ID_MAX: usize = 64;
+
+/// Drop a caller's `x-request-id` unless it is one short, plain value, so `SetRequestIdLayer`
+/// gives the request a fresh one.
+///
+/// The id is written into every log line of the request and echoed on the response, so a caller
+/// must not be able to put 4 KiB, quotes or control characters there. Letters, digits and
+/// `-_.:` cover UUIDs and the trace ids of the usual tracers.
+async fn drop_unusable_request_id(mut request: Request<axum::body::Body>) -> Request<axum::body::Body> {
+    let values = request.headers().get_all(REQUEST_ID);
+    let usable = values.iter().count() <= 1 && values.iter().all(|value| usable_request_id(value.as_bytes()));
+    if !usable {
+        request.headers_mut().remove(REQUEST_ID);
+    }
+    request
+}
+
+fn usable_request_id(id: &[u8]) -> bool {
+    !id.is_empty()
+        && id.len() <= REQUEST_ID_MAX
+        && id
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(byte))
+}
+
 /// The per-request span every other span nests under.
 ///
 /// The path field is the MATCHED ROUTE (`/api/synapse/lesson/{*path}`), never the raw URI.
@@ -55,10 +82,10 @@ fn make_span<B>(request: &Request<B>) -> tracing::Span {
 /// function keeps the ordering rule in one place instead of at every call site.
 ///
 /// Ordering is load-bearing and `.layer()` applies BOTTOM-UP, so the listing below reads in
-/// reverse of execution: set-id runs first, then trace, then propagate. `SetRequestIdLayer`
-/// must run before `TraceLayer` or the span is built from a request that has no id yet and
-/// `request_id` is empty on every span — which looks fine until you try to correlate a
-/// failure.
+/// reverse of execution: the unusable caller id is dropped first, then set-id, then trace,
+/// then propagate. `SetRequestIdLayer` must run before `TraceLayer` or the span is built from
+/// a request that has no id yet and `request_id` is empty on every span — which looks fine
+/// until you try to correlate a failure.
 pub fn apply(router: axum::Router) -> axum::Router {
     let set = SetRequestIdLayer::new(axum::http::HeaderName::from_static(REQUEST_ID), MakeRequestUuid);
     let trace = TraceLayer::new_for_http()
@@ -88,5 +115,9 @@ pub fn apply(router: axum::Router) -> axum::Router {
             },
         );
     let propagate = PropagateRequestIdLayer::new(axum::http::HeaderName::from_static(REQUEST_ID));
-    router.layer(propagate).layer(trace).layer(set)
+    router
+        .layer(propagate)
+        .layer(trace)
+        .layer(set)
+        .layer(axum::middleware::map_request(drop_unusable_request_id))
 }
