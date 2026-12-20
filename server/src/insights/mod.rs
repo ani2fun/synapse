@@ -12,8 +12,10 @@
 
 pub mod http;
 mod postgres;
+mod queue;
 
 pub use postgres::PostgresLessonViews;
+pub use queue::{QUEUE_CAPACITY, QueuedViews};
 
 /// The context's error. HTTP mapping (at `http/`): `StoreFailed` → 500. Recording is
 /// fire-and-forget at the call site, so this is only ever surfaced by the admin read.
