@@ -89,16 +89,24 @@ impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
             }
         };
 
+        // Published before anything is fetched or mounted. A fetch can take minutes, and a source
+        // an admin has just made private must not stay readable for that long.
+        self.audiences.publish(
+            registered
+                .iter()
+                .filter(|s| s.enabled)
+                .map(|s| (s.id.clone(), s.audience.clone()))
+                .collect(),
+        );
+
         let mut landed = 0;
         // Every tick starts from the booted set, so the primary checkout leads this list by
         // construction rather than by the order the pushes below happen to run in.
         let mut order = self.pinned.pinned_only();
         let mut known = BTreeSet::new();
-        let mut audiences = std::collections::BTreeMap::new();
 
         for source in registered.iter().filter(|s| s.enabled) {
             known.insert(source.id.clone());
-            audiences.insert(source.id.clone(), source.audience.clone());
             if self.sync_one(source).await {
                 landed += 1;
             }
@@ -120,7 +128,6 @@ impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
         let (roots, placements) = order.into_parts();
         self.mounted.publish(roots);
         self.placements.publish(placements);
-        self.audiences.publish(audiences);
         landed
     }
 

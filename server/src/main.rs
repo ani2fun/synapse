@@ -246,16 +246,17 @@ impl ContentHandles {
                 grouping: grouping_from_str(&source.grouping),
                 order: source.order,
             });
-            if source.private {
+            let audience = if source.private {
                 // The same constructor the verifier uses, so a reader arrives under the spelling
                 // that was granted. A name that parses to nothing grants nobody.
-                let readers = source
-                    .readers
-                    .iter()
-                    .filter_map(|name| Username::parse(name))
-                    .collect();
-                audiences.insert(source.id.clone(), Audience::Private { readers });
-            }
+                let readers = source.readers.iter().filter_map(|name| Username::parse(name));
+                Audience::Private {
+                    readers: readers.collect(),
+                }
+            } else {
+                Audience::Public
+            };
+            audiences.insert(source.id.clone(), audience);
         }
         let pinned = MountOrder::pinned(roots, placements);
         let handles = Self {

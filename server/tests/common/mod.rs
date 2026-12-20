@@ -330,6 +330,18 @@ pub fn identity_for(issuer: &str) -> Arc<LiveIdentityService> {
     ))
 }
 
+/// Audiences for satellites everyone may read. A mounted satellite nobody names is served to
+/// nobody, so a test that mounts one by hand says so, as the sync loop does in production.
+#[allow(dead_code)]
+pub fn public_sources(ids: &[&str]) -> synapse_server::catalog::application::Audiences {
+    use synapse_server::catalog::application::{Audience, Audiences};
+    Audiences::pinned(
+        ids.iter()
+            .map(|id| ((*id).to_owned(), Audience::Public))
+            .collect(),
+    )
+}
+
 /// A REAL Postgres pool with migrations applied, or `None` when `POSTGRES_IT` is unset — the same
 /// gate `postgres_it` rides, so a store-backed IT skips (green) unless a database is present.
 #[allow(dead_code)]

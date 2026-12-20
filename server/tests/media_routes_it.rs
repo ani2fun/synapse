@@ -111,6 +111,7 @@ async fn a_satellite_published_at_runtime_serves_its_media_too() {
     let app = || {
         let mut deps = common::deps(primary.path());
         deps.mounted = mounted.clone();
+        deps.audiences = common::public_sources(&["java-guide"]);
         synapse_server::app(deps)
     };
     let request = |uri: &str| Request::builder().uri(uri).body(Body::empty()).unwrap();

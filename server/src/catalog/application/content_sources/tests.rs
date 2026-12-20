@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use crate::catalog::domain::content_tree::PRIMARY_SOURCE_ID;
+
 use super::*;
 
 fn draft(repo: &str, grouping: &str) -> Result<ContentSourceDraft, RegistryError> {
@@ -150,9 +152,9 @@ fn a_publish_never_displaces_a_pinned_audience() {
         "pinned on construction"
     );
     assert_eq!(
-        audiences.of("unknown"),
+        audiences.of(PRIMARY_SOURCE_ID),
         Audience::Public,
-        "unregistered is public"
+        "the primary checkout needs no entry"
     );
 
     audiences.publish(BTreeMap::from([
@@ -172,6 +174,23 @@ fn a_publish_never_displaces_a_pinned_audience() {
 
     // A later publish that drops a registered source drops its audience with it.
     audiences.publish(BTreeMap::new());
-    assert_eq!(audiences.of("insight-earned"), Audience::Public);
     assert!(audiences.of("local-private").is_private());
+}
+
+#[test]
+fn a_source_without_an_audience_is_served_to_nobody() {
+    let audiences = Audiences::default();
+    let reader = Viewer::User(name("ada"));
+    assert!(
+        !audiences.of("just-mounted").admits(&reader),
+        "mounted before its audience arrived"
+    );
+
+    audiences.publish(BTreeMap::from([("guide".to_owned(), Audience::Public)]));
+    assert!(audiences.of("guide").admits(&reader));
+    audiences.publish(BTreeMap::new());
+    assert!(
+        !audiences.of("guide").admits(&reader),
+        "its registration went away while it is still mounted"
+    );
 }

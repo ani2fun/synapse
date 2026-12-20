@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use synapse_server::catalog::application::{
-    CatalogService, ContentError, ContentRepository, Placements, Viewer,
+    Audience, Audiences, CatalogService, ContentError, ContentRepository, Placements, Viewer,
 };
 use synapse_server::catalog::domain::content_tree::PRIMARY_SOURCE_ID;
 use synapse_server::catalog::domain::lesson::BookVersion;
@@ -15,6 +15,12 @@ use synapse_server::catalog::domain::merge::Placement;
 use synapse_server::catalog::infrastructure::{FileSystemContentRepository, SourceRoot, read_commit_sha};
 
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// A satellite is served to nobody until something says who may read it; the sync loop does that in
+/// production.
+fn public(id: &str) -> Audiences {
+    Audiences::pinned(std::iter::once((id.to_owned(), Audience::Public)).collect())
+}
 
 fn write(path: &Path, content: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -321,7 +327,8 @@ async fn a_lesson_landed_by_a_satellite_is_readable_without_a_restart() {
             false,
         ),
         placements,
-    );
+    )
+    .with_audiences(public("dsa-guide"));
 
     let path = |lesson: &str| {
         ["dsa", "strings", lesson]
@@ -387,7 +394,7 @@ async fn a_root_book_json_makes_the_checkout_one_book() {
     let root_meta = sources[0].book_meta.as_ref().expect("root book.json decoded");
     assert_eq!(root_meta.slug.as_deref(), Some("java"));
 
-    let service = CatalogService::new(repo);
+    let service = CatalogService::new(repo).with_audiences(public("java"));
     let index = service.index(&Viewer::Anonymous).await.unwrap();
     assert_eq!(index.entries.len(), 1);
     assert_eq!(index.entries[0].slug(), "java");

@@ -6,10 +6,11 @@
 //! always first, which is what makes the first-wins merge rule safe during a migration.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use chrono::{DateTime, Utc};
 
+use crate::catalog::domain::content_tree::PRIMARY_SOURCE_ID;
 use crate::catalog::domain::merge::Placement;
 use crate::catalog::domain::walker::{slug_like, slugify};
 use crate::identity::domain::Username;
@@ -304,6 +305,8 @@ pub struct Audiences {
 }
 
 impl Audiences {
+    /// The sources the process booted with. Name every satellite, public or private: one this does
+    /// not know is served to nobody.
     #[must_use]
     pub fn pinned(pinned: BTreeMap<String, Audience>) -> Self {
         Self {
@@ -318,22 +321,30 @@ impl Audiences {
         for (id, audience) in self.pinned.iter() {
             next.insert(id.clone(), audience.clone());
         }
-        if let Ok(mut held) = self.live.write() {
-            *held = next;
-        }
+        *self.live.write().unwrap_or_else(PoisonError::into_inner) = next;
     }
 
-    /// A source nobody registered an audience for — the primary checkout, `local-only`, anything
-    /// unknown — is public, which is what every source was before audiences existed. A poisoned
-    /// lock also answers public: the writer is a background loop, and one failed publish must not
-    /// lock every reader out.
+    /// Who may read this source. The primary checkout is public without being named: it is no
+    /// registry row, so nothing would ever name it. Any other source without an audience is served
+    /// to nobody — it was mounted before its audience was published, or is still mounted after its
+    /// registration went away. A poisoned lock still holds the last published map, so it is read
+    /// rather than guessed around.
     #[must_use]
     pub fn of(&self, source_id: &str) -> Audience {
         self.live
             .read()
-            .ok()
-            .and_then(|held| held.get(source_id).cloned())
-            .unwrap_or_default()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(source_id)
+            .cloned()
+            .unwrap_or_else(|| {
+                if source_id == PRIMARY_SOURCE_ID {
+                    Audience::Public
+                } else {
+                    Audience::Private {
+                        readers: BTreeSet::new(),
+                    }
+                }
+            })
     }
 }
 
