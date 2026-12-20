@@ -8,7 +8,7 @@ use sqlx::{PgPool, Row};
 use synapse_shared::canvas::{CanvasBodyDto, CanvasEntryDto};
 use uuid::Uuid;
 
-use crate::canvas::{CanvasError, CanvasStore};
+use crate::canvas::{CANVAS_MAX_ENTRIES, CanvasError, CanvasStore};
 use crate::platform::storable;
 
 pub struct PostgresCanvasStore {
@@ -58,17 +58,24 @@ impl CanvasStore for PostgresCanvasStore {
         let encoded = serde_json::to_value(body).map_err(|e| CanvasError::StoreFailed(e.to_string()))?;
         // `returning *` rather than a second select: the id and `created_at` are the store's to
         // mint, and reading them back in the same statement is what makes the reply authoritative.
+        // The count rides in the same statement, so a full problem inserts nothing.
         let row = sqlx::query(
             "insert into canvas_entries (id, user_id, lesson_path, body) \
-             values ($1, $2, $3, $4) returning *",
+             select $1, $2, $3, $4 \
+             where (select count(*) from canvas_entries where user_id = $2 and lesson_path = $3) < $5 \
+             returning *",
         )
         .bind(Uuid::new_v4())
         .bind(user_id)
         .bind(storable::text(lesson_path))
         .bind(storable::json(encoded))
-        .fetch_one(&self.pool)
+        .bind(CANVAS_MAX_ENTRIES)
+        .fetch_optional(&self.pool)
         .await
-        .map_err(|e| store_failed(&e))?;
+        .map_err(|e| store_failed(&e))?
+        .ok_or(CanvasError::Full {
+            max: CANVAS_MAX_ENTRIES,
+        })?;
         to_entry(&row)
     }
 

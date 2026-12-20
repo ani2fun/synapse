@@ -189,6 +189,69 @@ async fn erase_all_clears_this_user_across_problems_only() {
 /// Anonymous callers: GET is `[]` (store untouched), every write 401s — the
 /// never-silently-anonymous policy `progress` and `submission` share. Ungated: nothing here
 /// reaches the store.
+/// One account keeps at most fifty entries for one problem; the fifty-first is refused and
+/// stores nothing, while another problem still takes entries.
+#[tokio::test]
+async fn the_entry_past_the_limit_for_one_problem_is_refused() {
+    let Some((pool, user)) = canvas_pool("full").await else {
+        return;
+    };
+    let store = PostgresCanvasStore::new(pool);
+    for n in 0..synapse_server::canvas::CANVAS_MAX_ENTRIES {
+        store
+            .save(&user, "dsa/two-sum", &a_body(&format!("plan {n}")))
+            .await
+            .unwrap();
+    }
+
+    let refused = store.save(&user, "dsa/two-sum", &a_body("one more")).await;
+
+    assert_eq!(
+        refused,
+        Err(CanvasError::Full {
+            max: synapse_server::canvas::CANVAS_MAX_ENTRIES
+        })
+    );
+    let kept = store.list_for(&user, "dsa/two-sum").await.unwrap();
+    assert_eq!(kept.len(), 50, "the refused entry stored nothing");
+    store
+        .save(&user, "dsa/three-sum", &a_body("elsewhere"))
+        .await
+        .unwrap();
+}
+
+/// A body past the size limit is refused with a 413 before the store is touched, so this runs
+/// without a database: the lazy pool is never dialed.
+#[tokio::test]
+async fn a_canvas_over_the_size_limit_is_refused_before_the_store() {
+    let issuer = common::stub_realm().await;
+    let app = common::app_with_issuer(Path::new("__no_content__"), "http://127.0.0.1:9", None, &issuer);
+    let huge = "x".repeat(synapse_server::canvas::CANVAS_MAX_BYTES + 1);
+
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/canvas")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {}", common::mint(&issuer, "ada")),
+                )
+                .body(Body::from(
+                    json!({ "path": ["dsa", "two-sum"], "body": { "problem": huge } }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let bytes = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["error"], "Canvas is too large");
+}
+
 #[tokio::test]
 async fn anonymous_canvas_lists_empty_and_cannot_write() {
     let app = common::app_with(Path::new("__no_content__"), "http://127.0.0.1:9", None);

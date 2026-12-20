@@ -15,7 +15,7 @@ use synapse_shared::api::ApiError;
 use synapse_shared::canvas::{CanvasEntryDto, SaveCanvasRequestDto};
 use synapse_shared::submission::DeleteResultDto;
 
-use crate::canvas::{CanvasError, CanvasStore, PostgresCanvasStore};
+use crate::canvas::{CanvasError, CanvasStore, PostgresCanvasStore, check_size};
 use crate::identity::http::LiveIdentityService;
 
 #[derive(Clone)]
@@ -85,6 +85,22 @@ fn to_error(error: &CanvasError) -> (StatusCode, Json<ApiError>) {
                 hint: None,
             }),
         ),
+        CanvasError::TooLarge { .. } => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(ApiError {
+                error: "Canvas is too large".to_owned(),
+                detail: Some(error.to_string()),
+                hint: None,
+            }),
+        ),
+        CanvasError::Full { .. } => (
+            StatusCode::CONFLICT,
+            Json(ApiError {
+                error: "Too many saved entries".to_owned(),
+                detail: Some(error.to_string()),
+                hint: None,
+            }),
+        ),
     }
 }
 
@@ -106,6 +122,8 @@ fn joined(segments: &[String]) -> String {
     responses(
         (status = 201, description = "The stored entry", body = CanvasEntryDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 409, description = "The problem already has the most entries kept", body = ApiError),
+        (status = 413, description = "Larger than the canvas limit", body = ApiError),
         (status = 500, description = "Store failed", body = ApiError)
     )
 )]
@@ -119,6 +137,7 @@ pub(crate) async fn save_entry(
     };
     let path = joined(&request.path);
     tracing::info!(path = path, "POST /api/canvas");
+    check_size(&request.body).map_err(|error| to_error(&error))?;
     match state.canvas.save(&user.id.0, &path, &request.body).await {
         Ok(entry) => Ok((StatusCode::CREATED, Json(entry))),
         Err(error) => Err(to_error(&error)),
