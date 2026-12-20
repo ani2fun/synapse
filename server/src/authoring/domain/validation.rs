@@ -70,6 +70,26 @@ pub fn normalise(source: &str) -> String {
 /// not a security boundary. Nothing is authorised by it — the server re-reads the file itself
 /// before committing, and the forge's own blob-sha check is what actually guards the branch — so
 /// a hash chosen for collision RESISTANCE would buy nothing and cost a dependency.
+/// Git's name for a file with exactly these bytes: the SHA-1 of `blob <length>\0` followed by the
+/// bytes. The forge reports a file's current version in this form, so it is how an edit says which
+/// version it replaces — taken from the text as served, never normalised.
+pub fn blob_id(text: &str) -> String {
+    use std::fmt::Write as _;
+
+    use sha1::{Digest, Sha1};
+    let mut hasher = Sha1::new();
+    hasher.update(format!("blob {}\0", text.len()).as_bytes());
+    hasher.update(text.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(40), |mut hex, byte| {
+            // Writing to a String cannot fail.
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
 pub fn fingerprint(source: &str) -> String {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;

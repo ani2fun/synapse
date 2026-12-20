@@ -11,7 +11,7 @@ async fn it_commits_nothing_and_opens_nothing() {
     assert_eq!(forge.mode(), "dry-run");
     assert_eq!(
         forge
-            .commit_file("edit/ada/x", "x.md", "body", "subject")
+            .commit_file("edit/ada/x", "x.md", "body", "subject", "blob")
             .await
             .unwrap(),
         "dry-run"

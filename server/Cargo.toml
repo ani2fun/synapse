@@ -41,6 +41,8 @@ jsonwebtoken = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
 sha2 = { workspace = true }
+# Git names a file by the SHA-1 of its bytes; the forge compares that, not our own digest.
+sha1 = "0.10"
 futures-util = { workspace = true }
 
 [dev-dependencies]

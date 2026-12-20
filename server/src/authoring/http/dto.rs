@@ -22,6 +22,7 @@ pub fn to_source(source: EditableSource) -> EditSourceDto {
         repo: source.repo,
         base_branch: source.base_branch,
         content_version: source.content_version,
+        proposal: source.proposal.as_ref().map(to_proposal),
     }
 }
 

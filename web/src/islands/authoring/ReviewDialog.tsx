@@ -14,6 +14,7 @@ import type { PreviewHtml } from "./preview";
 import { diffLines } from "./diff";
 import type { Finding } from "./lint";
 import { hasBlocker } from "./lint";
+import type { EditRequest } from "../../lib/api/client";
 
 type Step = "preview" | "changes" | "details";
 const STEPS: Step[] = ["preview", "changes", "details"];
@@ -26,6 +27,8 @@ export interface ReviewDialogProps {
   /** `owner/name` of the repository this page's pull request lands in, and the branch it targets. */
   readonly repo: string;
   readonly baseBranch: string;
+  /** The caller's open change request for this page; a submit adds a commit to it. */
+  readonly openRequest?: EditRequest | null;
   readonly findings: Finding[];
   /** Non-null while a submit is in flight — disables the controls and shows the message. */
   readonly submitting: string | null;
@@ -68,7 +71,13 @@ export function ReviewDialog(props: ReviewDialogProps) {
           {step === "preview" && <PreviewStep source={props.source} lessonPath={props.lessonPath} findings={props.findings} onGotoLine={(l) => { props.onClose(); props.onGotoLine(l); }} />}
           {step === "changes" && <ChangesStep original={props.original} source={props.source} />}
           {step === "details" && (
-            <DetailsStep summary={summary} setSummary={setSummary} repo={props.repo} baseBranch={props.baseBranch} />
+            <DetailsStep
+              summary={summary}
+              setSummary={setSummary}
+              repo={props.repo}
+              baseBranch={props.baseBranch}
+              openRequest={props.openRequest ?? null}
+            />
           )}
         </div>
 
@@ -189,11 +198,13 @@ function DetailsStep({
   setSummary,
   repo,
   baseBranch,
+  openRequest,
 }: {
   summary: string;
   setSummary: (v: string) => void;
   repo: string;
   baseBranch: string;
+  openRequest: EditRequest | null;
 }) {
   return (
     <div class="edit-review__details">
@@ -214,7 +225,16 @@ function DetailsStep({
       {/* Books live in their own repositories now, so the target is not something a contributor
           can read off the URL. Say it plainly, next to the button that acts on it. */}
       <p class="edit-review__sub">
-        Opens a pull request in <code>{repo}</code>, against <code>{baseBranch}</code>.
+        {openRequest ? (
+          <>
+            Adds a commit to your open change request
+            {openRequest.prNumber != null ? ` #${openRequest.prNumber}` : ""} in <code>{repo}</code>.
+          </>
+        ) : (
+          <>
+            Opens a pull request in <code>{repo}</code>, against <code>{baseBranch}</code>.
+          </>
+        )}
       </p>
     </div>
   );

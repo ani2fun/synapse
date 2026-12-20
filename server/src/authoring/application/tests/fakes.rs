@@ -13,7 +13,7 @@ use crate::authoring::application::{
     AuthoringError, ContentEditorEntry, ContentEditors, ContentForge, EditRequestRepository, Editor,
     ForgePrState, ForgeTarget, Forges, LessonFile, LessonSource, ProposeEdit,
 };
-use crate::authoring::domain::validation::fingerprint;
+use crate::authoring::domain::validation::{blob_id, fingerprint};
 use crate::authoring::domain::{EditRequest, PullRequestRef};
 use crate::catalog::domain::content_tree::PRIMARY_SOURCE_ID;
 use crate::identity::domain::Username;
@@ -182,6 +182,10 @@ impl EditRequestRepository for FakeRepo {
 #[derive(Default)]
 pub struct FakeForge {
     pub commits: Mutex<Vec<(String, String)>>,
+    /// branch → the file as committed there.
+    pub files: Mutex<HashMap<String, String>>,
+    /// The file on the default branch as the forge sees it, when it is ahead of the library.
+    pub upstream: Mutex<Option<String>>,
     pub opened: Mutex<Vec<String>>,
     /// pull-request number → what the forge says about it now.
     pub states: Mutex<HashMap<u64, ForgePrState>>,
@@ -196,6 +200,10 @@ impl FakeForge {
             .iter()
             .filter(|(b, _)| b == branch)
             .count()
+    }
+    /// The repository moves on without the library hearing: a merge it has not synced yet.
+    pub fn upstream_moves_to(&self, text: &str) {
+        *self.upstream.lock().unwrap() = Some(text.to_owned());
     }
     pub fn commit_count(&self) -> usize {
         self.commits.lock().unwrap().len()
@@ -219,13 +227,26 @@ impl ContentForge for FakeForge {
     async fn commit_file(
         &self,
         branch: &str,
-        _file_path: &str,
+        file_path: &str,
         content: &str,
         _message: &str,
+        replaces: &str,
     ) -> Result<String, AuthoringError> {
+        let mut files = self.files.lock().unwrap();
+        let current = files
+            .get(branch)
+            .cloned()
+            .or_else(|| self.upstream.lock().unwrap().clone());
+        if current.is_some_and(|text| blob_id(&text) != replaces) {
+            return Err(AuthoringError::SourceMoved(file_path.to_owned()));
+        }
+        files.insert(branch.to_owned(), content.to_owned());
         let mut commits = self.commits.lock().unwrap();
         commits.push((branch.to_owned(), content.to_owned()));
         Ok(format!("commit-{}", commits.len()))
+    }
+    async fn read_file(&self, branch: &str, _file_path: &str) -> Result<Option<String>, AuthoringError> {
+        Ok(self.files.lock().unwrap().get(branch).cloned())
     }
     async fn open_pull_request(
         &self,
@@ -260,7 +281,17 @@ impl ContentForge for DeadForge {
     fn mode(&self) -> &'static str {
         "dead"
     }
-    async fn commit_file(&self, _b: &str, _f: &str, _c: &str, _m: &str) -> Result<String, AuthoringError> {
+    async fn commit_file(
+        &self,
+        _b: &str,
+        _f: &str,
+        _c: &str,
+        _m: &str,
+        _r: &str,
+    ) -> Result<String, AuthoringError> {
+        panic!("the forge must not be reached")
+    }
+    async fn read_file(&self, _b: &str, _f: &str) -> Result<Option<String>, AuthoringError> {
         panic!("the forge must not be reached")
     }
     async fn open_pull_request(

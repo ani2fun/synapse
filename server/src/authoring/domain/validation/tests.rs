@@ -141,3 +141,16 @@ fn a_proposal_with_no_title_left_is_refused() {
 fn a_body_h1_satisfies_the_title_rule_when_the_fence_has_no_title() {
     assert!(validate(WITH_FENCE, "---\nkind: prose\n---\n\n# A Heading\n\nBody.\n").is_ok());
 }
+
+// ── blob_id ──────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_blob_id_is_what_git_hash_object_prints() {
+    assert_eq!(blob_id(""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    assert_eq!(blob_id("hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
+    assert_ne!(
+        blob_id("a\r\n"),
+        blob_id("a\n"),
+        "the bytes as served, not normalised"
+    );
+}

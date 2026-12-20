@@ -1095,6 +1095,7 @@ export interface components {
             fingerprint: string;
             /** @description The URL path (`category…/book/chapter…/lesson`). */
             lessonPath: string;
+            proposal?: components["schemas"]["EditRequestDto"] | null;
             /**
              * @description `owner/name` of the repository an edit to THIS page opens a pull request against, and the
              *     branch it targets. Per-lesson, not per-deployment: a satellite guide's book is edited in

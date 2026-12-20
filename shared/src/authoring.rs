@@ -52,6 +52,11 @@ pub struct EditSourceDto {
     pub fingerprint: String,
     /// The content checkout's version (git SHA in prod) — shown as provenance.
     pub content_version: String,
+    /// The caller's open change request for this page. When present, `source` is that request's
+    /// text rather than the page as published: its branch already carries the earlier edit, and a
+    /// submit adds a commit to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<EditRequestDto>,
 }
 
 /// `POST /api/edits` body.

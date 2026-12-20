@@ -367,7 +367,7 @@ async fn a_revision_follows_the_repository_recorded_on_its_row() {
             Some(&ani2fun()),
             &page(),
             &revision("Sharper still."),
-            &base(),
+            &fingerprint(EDITED),
             None,
         )
         .await
@@ -379,4 +379,126 @@ async fn a_revision_follows_the_repository_recorded_on_its_row() {
         opened.location().repo,
         "a revision must stay in the repository its branch lives in"
     );
+}
+
+// ── the repository ahead of the library ───────────────────────────────────────
+
+#[tokio::test]
+async fn an_edit_of_a_page_the_repository_has_moved_past_is_refused_and_commits_nothing() {
+    let h = harness();
+    // A merge landed in the repository; the library has not synced it yet.
+    h.forge.upstream_moves_to(&revision("Merged an hour ago."));
+
+    let err = h
+        .service
+        .propose(Some(&ani2fun()), &page(), EDITED, &base(), None)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, AuthoringError::SourceMoved(_)), "{err:?}");
+    assert_eq!(h.forge.commit_count(), 0);
+    assert_eq!(h.forge.opened_count(), 0);
+    assert!(h.repo.all().is_empty(), "nothing recorded");
+}
+
+// ── a second edit while the first is open ─────────────────────────────────────
+
+#[tokio::test]
+async fn a_second_edit_starts_from_the_open_proposals_text() {
+    let h = harness();
+    let first = h
+        .service
+        .propose(Some(&ani2fun()), &page(), EDITED, &base(), None)
+        .await
+        .unwrap();
+
+    // The library still serves ORIGINAL: the pull request is not merged.
+    let source = h.service.source_for(Some(&ani2fun()), &page()).await.unwrap();
+    assert_eq!(
+        source.source, EDITED,
+        "the editor opens on the first edit, not the published page"
+    );
+    assert_eq!(
+        source.proposal.as_ref().map(|open| open.request.id()),
+        Some(first.request.id())
+    );
+
+    let second = h
+        .service
+        .propose(
+            Some(&ani2fun()),
+            &page(),
+            &revision("The sharpened prose, and one more line."),
+            &source.fingerprint,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(second.reused);
+    assert_eq!(second.request.commits(), 2);
+}
+
+#[tokio::test]
+async fn a_second_edit_made_from_the_published_page_is_refused_rather_than_undoing_the_first() {
+    let h = harness();
+    h.service
+        .propose(Some(&ani2fun()), &page(), EDITED, &base(), None)
+        .await
+        .unwrap();
+
+    // An editor that was opened before the first submit still holds ORIGINAL's fingerprint.
+    let err = h
+        .service
+        .propose(
+            Some(&ani2fun()),
+            &page(),
+            &revision("Other prose."),
+            &base(),
+            None,
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, AuthoringError::SourceMoved(_)), "{err:?}");
+    assert_eq!(h.forge.commit_count(), 1, "the first edit stays as it was");
+}
+
+#[tokio::test]
+async fn with_no_proposal_open_the_editor_gets_the_published_page() {
+    let h = harness();
+    let source = h.service.source_for(Some(&ani2fun()), &page()).await.unwrap();
+    assert_eq!(source.source, ORIGINAL);
+    assert!(source.proposal.is_none());
+}
+
+#[tokio::test]
+async fn a_forge_that_keeps_no_files_serves_the_page_and_claims_no_proposal_text() {
+    use crate::authoring::infrastructure::DryRunForge;
+
+    let h = harness_with(
+        FakeSource::holding(ORIGINAL),
+        DryRunForge::new("ani2fun/synapse-content", "main"),
+        &["ani2fun"],
+    );
+    h.service
+        .propose(Some(&ani2fun()), &page(), EDITED, &base(), None)
+        .await
+        .unwrap();
+
+    let source = h.service.source_for(Some(&ani2fun()), &page()).await.unwrap();
+    assert_eq!(source.source, ORIGINAL);
+    assert!(source.proposal.is_none(), "the text is not the proposal's");
+
+    let again = h
+        .service
+        .propose(
+            Some(&ani2fun()),
+            &page(),
+            &revision("Again."),
+            &source.fingerprint,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(again.reused, "the dry-run branch is still revised");
 }

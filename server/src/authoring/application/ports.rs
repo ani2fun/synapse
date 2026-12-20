@@ -35,8 +35,9 @@ pub enum AuthoringError {
     /// use case can see.
     #[error("the proposed file is identical to the current one")]
     NoChange,
-    /// The file changed on disk since the editor loaded it — committing would silently discard
-    /// whatever landed in between, so the contributor is asked to reload instead.
+    /// The file changed since the editor loaded it — in the library, or in the repository ahead of
+    /// the library's copy. Committing would silently discard whatever landed in between, so the
+    /// contributor is asked to reload instead.
     #[error("'{0}' changed since you started editing — reload the page and reapply your change")]
     SourceMoved(String),
     #[error("the content repository is unreachable: {0}")]
@@ -96,8 +97,16 @@ impl<T: ContentForge> ContentForge for Arc<T> {
         file_path: &str,
         content: &str,
         message: &str,
+        replaces: &str,
     ) -> impl Future<Output = Result<String, AuthoringError>> + Send {
-        T::commit_file(self, branch, file_path, content, message)
+        T::commit_file(self, branch, file_path, content, message, replaces)
+    }
+    fn read_file(
+        &self,
+        branch: &str,
+        file_path: &str,
+    ) -> impl Future<Output = Result<Option<String>, AuthoringError>> + Send {
+        T::read_file(self, branch, file_path)
     }
     fn open_pull_request(
         &self,
@@ -213,13 +222,27 @@ pub trait ContentForge: Send + Sync {
 
     /// Commit `content` at `file_path` on `branch`, creating the branch off the default branch
     /// when it does not exist yet. Returns the commit id.
+    ///
+    /// `replaces` is the git blob id (`validation::blob_id`) of the text the contributor edited.
+    /// The file the commit lands on — the branch's copy, or the default branch's for a new branch —
+    /// must still be that version, or this is `SourceMoved` and nothing is created: the library's
+    /// copy can lag the repository, and a commit over a newer version would silently undo it.
     fn commit_file(
         &self,
         branch: &str,
         file_path: &str,
         content: &str,
         message: &str,
+        replaces: &str,
     ) -> impl Future<Output = Result<String, AuthoringError>> + Send;
+
+    /// A file as it reads on `branch`; `None` when the branch or the file is not there, or when the
+    /// adapter keeps no files (the dry run).
+    fn read_file(
+        &self,
+        branch: &str,
+        file_path: &str,
+    ) -> impl Future<Output = Result<Option<String>, AuthoringError>> + Send;
 
     /// Open a pull request from `branch` into the default branch. `None` means the adapter opens
     /// nothing (the dry run) — the branch is still the artifact, there is just no pull request to
