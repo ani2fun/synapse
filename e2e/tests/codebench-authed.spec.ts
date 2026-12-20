@@ -4,7 +4,7 @@
 // proving a restore needs a real Keycloak handshake and a writable Monaco. GATED (set E2E_AUTH=1)
 // and run against a Keycloak-ALLOWLISTED origin, exactly like `authoring-authed.spec.ts`.
 //
-// `dev-tools/e2e-auth` filters to `authoring-authed` by default; extra args pass through, so:
+// `dev-tools/e2e-auth` runs every signed-in spec; to run this one alone:
 //   dev-tools/e2e-auth codebench-authed
 import { expect, test } from "./fixtures";
 

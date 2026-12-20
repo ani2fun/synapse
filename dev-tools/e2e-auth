@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # ── SIGNED-IN E2E ──────────────────────────────────────────────────────────────
-# Runs the one browser path the hermetic tests cannot reach: a REAL Keycloak sign-in driving the
-# full content-edit click-path (suggest an edit → Monaco → review dialog → submit). See
-# e2e/tests/authoring-authed.spec.ts.
+# Runs the browser paths the hermetic tests cannot reach, all behind a REAL Keycloak sign-in: every
+# `*-authed` spec by default, or the ones named as arguments (`dev-tools/e2e-auth notes-authed`).
 #
 # It targets the DEV server on :5373 — the ONLY origin the Keycloak dev realm allowlists for the
 # OAuth redirect (a silent port bump 403s the silent-SSO iframe, the scar CLAUDE.md records). That
@@ -13,7 +12,7 @@
 # database:
 #   docker compose up -d
 # Real content by default (the default lesson lives there); override SYNAPSE_ROOT together with
-# E2E_AUTH_LESSON to point at another tree. Extra args pass through to `playwright test`.
+# E2E_AUTH_LESSON to point at another tree. Arguments go to `playwright test`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -88,4 +87,4 @@ curl -sf "http://localhost:$WEB_PORT/" >/dev/null || {
 cd e2e
 [[ -d node_modules ]] || npm ci
 echo "→ signed-in click-path against http://localhost:$WEB_PORT"
-E2E_AUTH=1 E2E_BASE_URL="http://localhost:$WEB_PORT" npx playwright test authoring-authed private-book-authed listen-authed vizlab-authed codelab-authed "$@"
+E2E_AUTH=1 E2E_BASE_URL="http://localhost:$WEB_PORT" npx playwright test "${@:-authed}"
