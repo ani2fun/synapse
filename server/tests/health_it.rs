@@ -50,21 +50,25 @@ async fn liveness_stays_up_even_though_the_store_is_unreachable() {
     assert_eq!(res.status(), StatusCode::OK);
 }
 
-/// Readiness DOES consult the store, so the same unreachable pool must produce a 503 — that is
-/// what takes an instance out of the load balancer instead of letting it serve errors.
+/// Readiness consults the store and REPORTS it: the same unreachable pool leaves the instance in
+/// rotation, degraded (RS014). Lessons read from disk; pulling the only instance out of the load
+/// balancer for a database outage would turn every page into an error.
 #[tokio::test]
-async fn readiness_is_503_when_the_store_cannot_answer() {
+async fn readiness_stays_200_and_reports_the_store_down_when_it_cannot_answer() {
     let res = app()
         .oneshot(Request::builder().uri("/api/ready").body(Body::empty()).unwrap())
         .await
         .unwrap();
 
-    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(res.status(), StatusCode::OK);
 
     let bytes = axum::body::to_bytes(res.into_body(), 64 * 1024).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     // Generic on purpose: the store's own error names hosts and usernames and stays in the log.
-    assert_eq!(json, serde_json::json!({ "status": "not ready" }));
+    assert_eq!(
+        json,
+        serde_json::json!({ "status": "degraded", "database": "down" })
+    );
     let body = String::from_utf8_lossy(&bytes);
     assert!(!body.contains("nobody"), "the connection user leaked: {body}");
     assert!(!body.contains("127.0.0.1"), "the host leaked: {body}");

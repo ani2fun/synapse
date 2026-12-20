@@ -31,7 +31,7 @@ use identity::http::IdentityRoutesState;
 use platform::admission::Admission;
 use platform::rate_limiter::RateLimiter;
 use submission::http::{LiveSubmitSolution, SubmissionRoutesState};
-use synapse_shared::api::{ApiError, HealthStatus};
+use synapse_shared::api::{ApiError, HealthStatus, Readiness};
 use synapse_shared::blog::{BlogPostDto, BlogSummaryDto};
 use synapse_shared::catalog::{BookEntryDto, ChapterDto, LessonPayloadDto, SynapseIndexDto};
 use synapse_shared::execution::{FormatRequest, FormatResult, RunRequest, RunResult};
@@ -382,6 +382,7 @@ fn compression() -> tower_http::compression::CompressionLayer<impl tower_http::c
     ),
     components(schemas(
         HealthStatus,
+        Readiness,
         ApiError,
         SynapseIndexDto,
         SearchResultsDto,

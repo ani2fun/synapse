@@ -15,6 +15,20 @@ pub struct HealthStatus {
     pub status: String,
 }
 
+/// Readiness: whether this instance takes traffic, and the state of the database it can live
+/// without for a while (RS014).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Readiness {
+    /// `ready` while the database answers, `degraded` while it does not. Either way the
+    /// instance stays in rotation: reading needs no database.
+    #[cfg_attr(feature = "openapi", schema(example = "ready"))]
+    pub status: String,
+    /// `up` or `down`.
+    #[cfg_attr(feature = "openapi", schema(example = "up"))]
+    pub database: String,
+}
+
 /// The shared error envelope, reused by every context's endpoints. `detail` carries a longer
 /// message; `hint` (optional) is operator-facing (e.g. an env var to set).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

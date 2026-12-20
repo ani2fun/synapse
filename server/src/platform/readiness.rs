@@ -4,10 +4,10 @@
 //! so this adapter sits beside its port rather than under an `infrastructure/` of its own —
 //! the same call the context already makes for the rate limiter and the proxy.
 //!
-//! Postgres is the ONLY hard dependency: the server fail-fasts without it at boot and cannot
-//! serve submissions without it. go-judge, Keycloak and Ollama all degrade to honest error
-//! responses, so they must NOT gate readiness — a judge outage should not pull the whole site
-//! out of the load balancer.
+//! Postgres is the one dependency the server will not start without, but once running it can
+//! serve every lesson while the database is away. So the probe's answer is REPORTED by
+//! `/api/ready`, not obeyed (RS014): an outage costs submissions, progress and notes, never the
+//! site. go-judge, Keycloak and Ollama are not probed at all — they degrade to honest errors.
 
 use std::future::Future;
 use std::pin::Pin;
