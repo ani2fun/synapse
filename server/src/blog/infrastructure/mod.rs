@@ -61,9 +61,11 @@ impl BlogRepository for FileSystemBlogRepository {
     }
 }
 
-/// Slugs are plain identifiers — anything else (separators, dots) is `NotFound` by definition.
+/// Slugs are plain identifiers — anything else (separators, dots) is `NotFound` by definition. So
+/// is a leading `_`: that is a draft, and a draft is no more readable by name than it is listed.
 fn slug_like(slug: &str) -> bool {
     !slug.is_empty()
+        && !slug.starts_with('_')
         && slug
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
