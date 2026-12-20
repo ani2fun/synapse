@@ -116,6 +116,8 @@ pub struct AppConfig {
     pub keycloak_admin_client_secret: String,
     /// Who may manage the allowlist — comma-separated usernames, compared lowercase.
     /// A raw string (not a list) so the env override stays a plain value. Env: `ADMIN_USERS`.
+    /// Nobody by default: a name here is an IdP username, and in production that is a GitHub
+    /// handle, so a dev name left in the default would make a stranger the admin.
     pub admin_users: String,
     /// The local Socratic coach — OFF by default; when off, the chat
     /// route is never mounted. Envs: `TUTOR_ENABLED` / `TUTOR_URL` / `TUTOR_MODEL`.
@@ -189,7 +191,7 @@ impl Default for AppConfig {
             submission_allowlist_enforced: false,
             keycloak_admin_client_id: "synapse-admin".to_owned(),
             keycloak_admin_client_secret: "dev-admin-secret".to_owned(),
-            admin_users: "tester".to_owned(),
+            admin_users: String::new(),
             tutor_enabled: false,
             tutor_url: "http://localhost:11434".to_owned(),
             tutor_model: "llama3.1".to_owned(),

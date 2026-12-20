@@ -117,6 +117,13 @@ fn an_empty_tts_url_reads_as_no_speech_engine() {
     });
 }
 
+/// The dev realm's `tester` is a real GitHub handle that someone else owns, so a default
+/// admin would be a stranger's account on any deployment that forgot to set `ADMIN_USERS`.
+#[test]
+fn nobody_is_an_admin_by_default() {
+    assert!(AppConfig::default().admin_user_set().is_empty());
+}
+
 #[test]
 fn admin_users_canonicalise_to_a_lowercase_set() {
     let cfg = AppConfig {
