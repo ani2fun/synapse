@@ -26,6 +26,7 @@ import type { AuthHandle } from "../../lib/islands/auth/loader";
 import { bootAuth, resumeAuth } from "../../lib/islands/auth/loader";
 import { forgetAccess, isRejected } from "../../lib/islands/auth/sessionToken";
 import { AUTH_CHANGED } from "../workbench/contracts";
+import { askUntilAnswered } from "./adoption";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // STATE
@@ -183,17 +184,19 @@ async function resume(): Promise<boolean> {
   return true;
 }
 
-/** The session is adopted only when OUR server verifies the token (`/api/me`). */
+/** The session is adopted only when OUR server verifies the token (`/api/me`). A server that is
+ *  restarting has not refused anybody, so it is asked again before the token counts as refused. */
 async function adopt({ token }: AuthHandle): Promise<boolean> {
   const unproven = token();
   if (!unproven) return false;
   announceBearer(unproven);
   try {
-    const me = await api.me(unproven);
+    const me = await askUntilAnswered(() => api.me(unproven), sleep);
     setState({ kind: "authed", me });
     log.info(`auth: adopted @${me.username}${me.admin ? " (admin)" : ""}`);
     return true;
-  } catch {
+  } catch (error) {
+    log.debug(`auth: the server did not adopt the token (${describe(error)})`);
     return false;
   }
 }
