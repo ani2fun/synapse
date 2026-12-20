@@ -98,6 +98,10 @@ export const LANGUAGE_PIN_KEY = "wb-language";
  *  (`lib/islands/auth/sessionToken`). A credential, unlike everything else here: it is removed at
  *  sign-out and when Keycloak rejects it, and it is never logged. */
 export const AUTH_REFRESH_KEY = "auth-refresh-token";
+/** The same session's access token, reused by the next page until it is about to expire, so a page
+ *  load does not repeat the Keycloak handshake. A credential under the same rules as the refresh
+ *  token beside it, and worth less: it lives minutes, not days. */
+export const AUTH_ACCESS_KEY = "auth-access-token";
 /** `"dark" | "light"` — read pre-paint by `Base.astro`'s inline bootstrap script too. */
 export const THEME_KEY = "theme";
 /** The listen bar's voice — one of the server's voice ids. A preference of the device, like the

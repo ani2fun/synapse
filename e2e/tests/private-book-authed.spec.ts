@@ -89,6 +89,27 @@ test.describe("private book — a listed reader, and one who is not", () => {
     expect(languages.entries.find((e: { slug: string }) => e.slug === "java").private).toBeUndefined();
   });
 
+  test("the lesson is asked for at once, and no figure is asked for without the bearer", async ({ page }) => {
+    await signIn(page, READER, READER_PASS);
+    const handshake: string[] = [];
+    const bareImages: string[] = [];
+    // Requests, not responses: the bearer fetch can finish first and abort the bare one, which then
+    // has no status to look at and was still sent.
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.includes("/protocol/openid-connect/")) handshake.push(pathname);
+      if (request.resourceType() === "image" && /^\/(media|content-assets)\//.test(pathname)) bareImages.push(pathname);
+    });
+
+    await page.goto(LESSON);
+    const figure = page.locator('[data-private-body] img[alt="One pass of the scan"]');
+    await expect.poll(() => figure.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    // A second handshake before the prose is what made a private page slow; an <img> carrying its
+    // gated path into the document is a certain 401 per figure.
+    expect(handshake).toEqual([]);
+    expect(bareImages).toEqual([]);
+  });
+
   test("a private problem lesson is the problem page, workbench and all", async ({ page }) => {
     await signIn(page, READER, READER_PASS);
     const response = await page.goto("/synapse/programming-languages/insight-earned/problems/threshold/threshold");

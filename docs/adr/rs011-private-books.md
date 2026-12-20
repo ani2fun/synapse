@@ -73,11 +73,24 @@ the authoring preview already runs client-side. The sidebar tree is rebuilt from
 reader was admitted to, and the library landing adds the reader's private books as their own
 group once the session settles — it, too, is rendered from the anonymous index.
 
+*Amended 2026-12-20 — the island does not wait for the session to settle.* A private page was
+1.0 to 2.0 s to its first paragraph on prod where a public one was about 0.5 s, and the gate itself was
+80 to 120 ms of that. The rest was a queue: a full check-sso handshake on every page, then `/api/me`,
+then the lesson, then the renderer, then the index. The page now starts from the access token the
+last page saved, asks for the lesson and the index together, and loads the renderer while they are
+in flight. The server is still the only judge: a saved token it refuses costs one retry behind the
+full handshake. What this gives up is that a session ended from outside the app is noticed when the
+access token runs out, within minutes, rather than on the next page — what an already-open tab has
+always done. A grant or revoke on the reader list still applies to the next request. Rendering a
+private page on the SERVER would close the remaining gap; it needs a cookie the page tier may see,
+and that is a decision this one does not make.
+
 **Media is gated with the prose, and fetched by the island.** `/media/{*rest}` finds the file in
 mount order as before, and when the source that owns it is private it verifies the bearer and
 applies the same 401 / 403 — the check runs only for a private file, so public media stays free
 of it. An `<img>` carries no bearer, so the private lesson island fetches every `/media/…`
-reference itself and hands the browser a blob URL. A private file is `Cache-Control: private,
+reference itself and hands the browser a blob URL. The paths are lifted off the nodes while the
+prose is still inert, so no `<img>` sends the bare request that could only be refused. A private file is `Cache-Control: private,
 no-store`: a shared cache must never hold what the origin showed to one reader.
 
 **The catalog snapshot is keyed on placements as well as content.** A grouping or order edited

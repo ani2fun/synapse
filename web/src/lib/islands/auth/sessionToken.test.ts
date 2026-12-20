@@ -1,8 +1,19 @@
 // The saved session: when the token is kept, spent and dropped.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTH_REFRESH_KEY } from "../../storage";
-import { forgetSession, isRejected, refreshSession, restoreSession, saveSession, type RefreshClient } from "./sessionToken";
+import { AUTH_ACCESS_KEY, AUTH_REFRESH_KEY } from "../../storage";
+import {
+  adoptAccess,
+  forgetAccess,
+  forgetSession,
+  hasSavedSession,
+  isRejected,
+  refreshSession,
+  restoreSession,
+  saveSession,
+  savedAccess,
+  type RefreshClient,
+} from "./sessionToken";
 
 const REJECTED = { response: { status: 400 } };
 
@@ -19,6 +30,12 @@ function client(start: string | undefined, next: string, failure?: unknown) {
     },
   };
   return { fake, spent };
+}
+
+/** An access token that dies `seconds` from now, by the clock that issued it. */
+function accessToken(seconds: number): string {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${part({ alg: "RS256" })}.${part({ exp: Math.floor(Date.now() / 1000) + seconds, name: "Zoë ✓" })}.sig`;
 }
 
 describe("sessionToken", () => {
@@ -122,6 +139,62 @@ describe("sessionToken", () => {
     expect(saved()).toBe("kept");
     forgetSession();
     expect(saved()).toBeNull();
+  });
+
+  it("handsTheNextPageAnAccessTokenWithLifeLeft", () => {
+    const token = accessToken(120);
+    saveSession({ refreshToken: "r", token, idToken: "id", timeSkew: 2, updateToken: async () => false });
+    expect(savedAccess()).toMatchObject({ token, idToken: "id", timeSkew: 2 });
+    expect(hasSavedSession()).toBe(true);
+  });
+
+  it("doesNotStartAPageOnATokenAboutToExpire", () => {
+    saveSession({ refreshToken: "r", token: accessToken(10), updateToken: async () => false });
+    expect(savedAccess()).toBeNull();
+  });
+
+  it("judgesExpiryByKeycloaksClockNotThisDevices", () => {
+    // This device runs ten minutes fast: the token reads as long dead, and has two minutes left.
+    saveSession({ refreshToken: "r", token: accessToken(120 - 600), timeSkew: 600, updateToken: async () => false });
+    expect(savedAccess()).not.toBeNull();
+  });
+
+  it("anAccessTokenWithoutItsRefreshTokenIsNotASession", () => {
+    saveSession({ token: accessToken(120), updateToken: async () => false });
+    expect(savedAccess()).toBeNull();
+  });
+
+  it("ignoresASavedAccessTokenItCannotRead", () => {
+    window.localStorage.setItem(AUTH_REFRESH_KEY, "r");
+    for (const junk of ["not json", "{}", JSON.stringify({ token: "a.b.c" }), "null"]) {
+      window.localStorage.setItem(AUTH_ACCESS_KEY, junk);
+      expect(savedAccess()).toBeNull();
+    }
+  });
+
+  it("adoptingPutsAClientWhereTheLastPageLeftOff", () => {
+    const token = accessToken(120);
+    saveSession({ refreshToken: "r", token, idToken: "id", timeSkew: 3, updateToken: async () => false });
+    const next: RefreshClient = { updateToken: async () => false };
+    adoptAccess(next, savedAccess()!);
+    expect(next).toMatchObject({ token, idToken: "id", timeSkew: 3 });
+    expect(next.tokenParsed?.exp).toBeTypeOf("number");
+  });
+
+  it("aRefreshThatWasNotNeededLeavesTheSavedTokensAlone", async () => {
+    const fresher = accessToken(290);
+    saveSession({ refreshToken: "r", token: fresher, updateToken: async () => false });
+    await refreshSession({ refreshToken: "old", token: accessToken(100), updateToken: async () => false }, 60);
+    expect(savedAccess()?.token).toBe(fresher);
+  });
+
+  it("forgettingTheAccessTokenKeepsTheSession", () => {
+    saveSession({ refreshToken: "r", token: accessToken(120), updateToken: async () => false });
+    forgetAccess();
+    expect(savedAccess()).toBeNull();
+    expect(saved()).toBe("r");
+    forgetSession();
+    expect(hasSavedSession()).toBe(false);
   });
 
   it("onlyA400CountsAsRejected", () => {

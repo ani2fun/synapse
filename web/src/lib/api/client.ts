@@ -165,8 +165,9 @@ async function decode<T>(response: Response): Promise<T> {
   return (body === "" ? undefined : JSON.parse(body)) as T;
 }
 
-async function get<T>(path: string): Promise<T> {
-  const response = await loggedFetch(`${apiBase()}${path}`, { headers: bearerHeaders() });
+async function get<T>(path: string, bearer?: string): Promise<T> {
+  const headers = bearer ? { Authorization: `Bearer ${bearer}` } : bearerHeaders();
+  const response = await loggedFetch(`${apiBase()}${path}`, { headers });
   return decode<T>(response);
 }
 
@@ -195,9 +196,9 @@ async function del<T>(path: string): Promise<T> {
 
 // ── the endpoints, one function per server route ───────────────────────────────────────────────
 
-/** The browsable library index. */
-export function fetchIndex(): Promise<SynapseIndex> {
-  return get<SynapseIndex>("/api/synapse/index");
+/** The browsable library index. `bearer` is for a caller asking before the session has settled. */
+export function fetchIndex(bearer?: string): Promise<SynapseIndex> {
+  return get<SynapseIndex>("/api/synapse/index", bearer);
 }
 
 /**
@@ -214,9 +215,9 @@ export function searchCatalog(query: string, book?: string): Promise<SearchResul
   return get<SearchResults>(`/api/synapse/search?q=${encodeURIComponent(query)}${scope}`);
 }
 
-/** A lesson by its full directory-mirror path. */
-export function lesson(path: string[]): Promise<LessonPayload> {
-  return get<LessonPayload>(`/api/synapse/${path.join("/")}`);
+/** A lesson by its full directory-mirror path. `bearer` as in `fetchIndex`. */
+export function lesson(path: string[], bearer?: string): Promise<LessonPayload> {
+  return get<LessonPayload>(`/api/synapse/${path.join("/")}`, bearer);
 }
 
 /**
@@ -270,9 +271,10 @@ export function authConfig(): Promise<AuthConfig> {
   return get<AuthConfig>("/api/auth/config");
 }
 
-/** The verified caller — the bearer seam supplies the token. */
-export function me(): Promise<Me> {
-  return get<Me>("/api/me");
+/** Who the server says holds this token. Named, not read from the bearer seam: the answer is what
+ *  decides whether the seam may carry it. */
+export function me(bearer: string): Promise<Me> {
+  return get<Me>("/api/me", bearer);
 }
 
 /** Erase every submission of the caller ("reset my data"). */

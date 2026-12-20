@@ -5,10 +5,17 @@
  * into one shared chunk, so the header chip, the account page and the admin page all observe the
  * SAME instance) with a subscribe/notify seam plus the window-scoped contracts the
  * workbench/problem gates read. The state starts `loading` — never a "Sign in" flash before
- * check-sso answers — adopts the session by echoing `GET /api/me` (the SERVER, not the token, is
- * the identity authority), and a 30 s loop refreshes the token when < 60 s remain; a refresh
+ * the session is known — adopts the session by echoing `GET /api/me` (the SERVER, not the token,
+ * is the identity authority), and a 30 s loop refreshes the token when < 60 s remain; a refresh
  * Keycloak rejects degrades to `anonymous`, in every open tab. Every failure lands on `anonymous`,
  * never an error page. NEVER logs a token.
+ *
+ * A page first tries the access token the previous page saved (`resumeAuth`), and only asks
+ * Keycloak when there is none or our server refuses it. A saved token is a GUESS until `/api/me`
+ * accepts it, so it never reaches the shared bearer seam before then: an island that met a 401 from
+ * it would conclude its feature is off, or load one account's data under another's key. The one
+ * caller that cannot wait — a private lesson, which has nothing to show until it has asked — takes
+ * it explicitly from `earlyBearer()` and handles the refusal itself. Everyone else has `settled()`.
  */
 
 import * as api from "../../lib/api/client";
@@ -16,8 +23,8 @@ import type { Me } from "../../lib/api/client";
 import * as log from "../../lib/log";
 import * as storage from "../../lib/storage";
 import type { AuthHandle } from "../../lib/islands/auth/loader";
-import { bootAuth } from "../../lib/islands/auth/loader";
-import { isRejected } from "../../lib/islands/auth/sessionToken";
+import { bootAuth, resumeAuth } from "../../lib/islands/auth/loader";
+import { forgetAccess, isRejected } from "../../lib/islands/auth/sessionToken";
 import { AUTH_CHANGED } from "../workbench/contracts";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -54,10 +61,33 @@ export function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** The current bearer, or null when anonymous — read afresh per call (a refresh needs no
- *  re-install). The api client and the viz wasm both read the token through this. */
+let announceBearer: (token: string | null) => void = () => {};
+const firstBearer = new Promise<string | null>((resolve) => {
+  announceBearer = resolve;
+});
+
+let announceSettled: (state: AuthState) => void = () => {};
+const firstSettled = new Promise<AuthState>((resolve) => {
+  announceSettled = resolve;
+});
+
+/** The first token this page holds, BEFORE `/api/me` has accepted it; null once the caller is known
+ *  to be anonymous. For a fetch the server gates itself. The token may be one an earlier page saved
+ *  and can still be refused — a 401 then means "await `settled()` and ask again", never "signed
+ *  out". */
+export function earlyBearer(): Promise<string | null> {
+  return firstBearer;
+}
+
+/** The first state that is not `loading`. Later flips (a sign-out) come through `subscribe`. */
+export function settled(): Promise<AuthState> {
+  return firstSettled;
+}
+
+/** The current bearer, or null until the server has adopted the session — read afresh per call (a
+ *  refresh needs no re-install). The api client and the viz wasm both read the token through this. */
 function currentToken(): string | null {
-  return handle?.token() ?? null;
+  return state.kind === "authed" ? (handle?.token() ?? null) : null;
 }
 
 /** The bearer seam + the workbench/viz window contracts. Installed ONCE, before the first
@@ -81,6 +111,8 @@ function installSeams(): void {
  *  workbenches / problem pages re-render their Edit/Submit gates. */
 function setState(next: AuthState): void {
   state = next;
+  announceBearer(currentToken());
+  announceSettled(next);
   for (const listener of listeners) listener();
   window.dispatchEvent(new Event(AUTH_CHANGED));
 }
@@ -90,7 +122,7 @@ export function isAuthed(): boolean {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// BOOT — config → check-sso (PKCE S256) → adopt → refresh loop
+// BOOT — the saved access token, else config → check-sso (PKCE S256) → adopt → refresh loop
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Idempotent: the header island calls this on every page; it runs once per document. */
@@ -98,6 +130,7 @@ export async function boot(): Promise<void> {
   if (booted) return;
   booted = true;
   installSeams();
+  if (await resume()) return;
 
   let config: api.AuthConfig;
   try {
@@ -110,7 +143,7 @@ export async function boot(): Promise<void> {
   log.debug(`auth: config realm '${config.realm}' at ${config.url} (client ${config.clientId})`);
 
   try {
-    handle = await bootAuth(config.url, config.realm, config.clientId);
+    handle = await bootAuth(config);
   } catch (error) {
     log.warn(`auth: boot failed — staying anonymous (${describe(error)})`);
     setState({ kind: "anonymous" });
@@ -122,20 +155,44 @@ export async function boot(): Promise<void> {
     setState({ kind: "anonymous" });
     return;
   }
-  await adopt();
+  if (!(await adopt(handle))) {
+    log.info("auth: check-sso → anonymous (server did not adopt the token)");
+    setState({ kind: "anonymous" });
+  }
   followSignOutElsewhere();
-  void refreshLoop();
+  void refreshLoop(REFRESH_POLL_MS);
+}
+
+/** Carry on from an earlier page's access token. False when there is none, or when our server will
+ *  not have it — the token is dropped then, and the full handshake decides. */
+async function resume(): Promise<boolean> {
+  handle = resumeAuth(api.authConfig);
+  if (!handle) return false;
+  log.debug("auth: resuming with the saved access token");
+  if (!(await adopt(handle))) {
+    log.info("auth: saved access token not accepted — asking Keycloak");
+    forgetAccess();
+    handle = null;
+    return false;
+  }
+  followSignOutElsewhere();
+  // At once, not in 30 s: the saved token may have little more than that left.
+  void refreshLoop(0);
+  return true;
 }
 
 /** The session is adopted only when OUR server verifies the token (`/api/me`). */
-async function adopt(): Promise<void> {
+async function adopt({ token }: AuthHandle): Promise<boolean> {
+  const unproven = token();
+  if (!unproven) return false;
+  announceBearer(unproven);
   try {
-    const me = await api.me();
+    const me = await api.me(unproven);
     setState({ kind: "authed", me });
     log.info(`auth: adopted @${me.username}${me.admin ? " (admin)" : ""}`);
+    return true;
   } catch {
-    log.info("auth: check-sso → anonymous (server did not adopt the token)");
-    setState({ kind: "anonymous" });
+    return false;
   }
 }
 
@@ -151,13 +208,15 @@ function followSignOutElsewhere(): void {
   });
 }
 
-/** Poll every 30 s, refreshing when < 60 s remain. Only Keycloak's refusal means the session is
- *  gone: a laptop waking up with no network yet must not sign the reader out, so any other failure
- *  just waits for the next tick. Polls `updateToken` on an interval rather than relying on
- *  keycloak-js's `onTokenExpired` callback. */
-async function refreshLoop(): Promise<void> {
-  for (;;) {
-    await sleep(30_000);
+const REFRESH_POLL_MS = 30_000;
+
+/** Poll every 30 s after `firstDelay`, refreshing when < 60 s remain. Only Keycloak's refusal means
+ *  the session is gone: a laptop waking up with no network yet must not sign the reader out, so any
+ *  other failure just waits for the next tick. Polls `updateToken` on an interval rather than
+ *  relying on keycloak-js's `onTokenExpired` callback. */
+async function refreshLoop(firstDelay: number): Promise<void> {
+  for (let delay = firstDelay; ; delay = REFRESH_POLL_MS) {
+    await sleep(delay);
     if (state.kind !== "authed") return;
     try {
       await handle?.updateToken(60);

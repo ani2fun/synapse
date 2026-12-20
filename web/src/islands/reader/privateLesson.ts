@@ -2,11 +2,16 @@
 //
 // The lesson page is server-rendered from an anonymous fetch, and a private book refuses that
 // fetch — the Keycloak token exists only here, in the browser. So the page ships a shell (the
-// reader chrome, the title humanised from the URL, an empty body) and this island fills it once
-// the session has settled: it asks the API again WITH the bearer, and renders the payload through
-// the exact pipeline and hydrators the authoring preview already runs client-side
-// (`renderPreview` + `hydratePreview`). What it cannot do is prerender d2 figures — those fall to
-// the client renderer, as they do whenever the sidecar is absent.
+// reader chrome, the title humanised from the URL, an empty body) and this island fills it: it asks
+// the API again WITH the bearer, and renders the payload through the exact pipeline and hydrators
+// the authoring preview already runs client-side (`renderPreview` + `hydratePreview`). What it
+// cannot do is prerender d2 figures — those fall to the client renderer, as they do whenever the
+// sidecar is absent.
+//
+// A public lesson arrives finished, so every wait here is one the reader can feel. Nothing queues
+// behind anything it does not need: the lesson and the index go out together the moment there is a
+// token (`earlyBearer`, not the settled session — the server gates both itself), and the renderer
+// and its highlighter load while they are in flight.
 //
 // Three outcomes, each said plainly in the shell's status line: sign in (anonymous), you are not
 // on this book's reader list (403), or the lesson. A `kind: problem` lesson gets the problem PAGE:
@@ -23,8 +28,9 @@ import { humanize, problemFrame } from "../../lib/catalog/problemFrame";
 import { CHEVRON_ICON, HOME_ICON } from "../../lib/catalog/sidebarIcons";
 import { allBooksOf, bookOf, chapterProblems, problemContentSplit, shelfOrder } from "../../lib/catalog/tree";
 import * as log from "../../lib/log";
+import { hasSavedSession } from "../../lib/islands/auth/sessionToken";
 import { installPrivateMedia, resolveMedia } from "../../lib/privateMedia";
-import { boot, getState, signIn, subscribe } from "../auth/store";
+import { boot, earlyBearer, settled, signIn } from "../auth/store";
 import { mountPrivateShelf } from "./privateShelf";
 import { browseRowsHtml, escapeHtml as escape } from "./shelf";
 
@@ -138,45 +144,67 @@ function renderPager(payload: LessonPayload): void {
   if (chip) nav.insertAdjacentHTML("beforebegin", `<div class="reader-version">${chip}</div>`);
 }
 
-/** Fetch one gated `/media/…` file WITH the bearer and return a blob URL the page can show. */
-async function blobUrlOf(src: string): Promise<string> {
+/** Fetch one gated file WITH the bearer. After the session has settled, which the prose does not
+ *  wait for: a file has no retry of its own, so it goes out with a token known to be good. */
+async function fetchGated(src: string): Promise<Response> {
+  await settled();
   const response = await fetch(src, { headers: bearerHeaders() });
   if (!response.ok) throw new Error(`${response.status}`);
-  return URL.createObjectURL(await response.blob());
+  return response;
 }
 
-/** Fetch one gated `/content-assets/…` file (a lesson-local widget's page or script) WITH the bearer, as text. */
+/** One gated `/media/…` file as a blob URL the page can show. */
+async function blobUrlOf(src: string): Promise<string> {
+  return URL.createObjectURL(await (await fetchGated(src)).blob());
+}
+
+/** One gated `/content-assets/…` file (a lesson-local widget's page or script) as text. */
 async function textOf(src: string): Promise<string> {
-  const response = await fetch(src, { headers: bearerHeaders() });
-  if (!response.ok) throw new Error(`${response.status}`);
-  return response.text();
+  return (await fetchGated(src)).text();
+}
+
+const GATED_MEDIA =
+  'img[src^="/media/"], img[src^="/content-assets/"], video[src^="/media/"], audio[src^="/media/"], source[src^="/media/"]';
+/** Where a gated file's path waits until its bytes have been fetched with the bearer. */
+const HELD_SRC = "data-private-src";
+
+/**
+ * Rendered HTML as nodes that have not asked for their gated media. An `<img>` requests its `src`
+ * the moment it is parsed into a document, and here that request can only be refused: it would cost
+ * a 401 per figure, racing the real fetch for the same connection. A `<template>` is inert, so the
+ * paths are moved aside there, before the nodes are ever live. `attachPrivateMedia` finishes the job.
+ */
+function holdMedia(html: string): DocumentFragment {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  for (const node of template.content.querySelectorAll(GATED_MEDIA)) {
+    node.setAttribute(HELD_SRC, node.getAttribute("src") ?? "");
+    node.removeAttribute("src");
+  }
+  return template.content;
 }
 
 /**
  * A private source's `/media/…` files are gated like its prose, and an `<img>` (or a `<video>`,
- * `<audio>`, `<source>`) carries no bearer. So every media reference in the rendered body is
- * fetched here WITH the bearer and swapped for a blob URL the browser can show. A file that is
- * refused or missing keeps its original `src`, so the broken-image mark says what happened
- * rather than a blank. Widgets that load media only after hydration (a frame slideshow's frames)
- * resolve each file through the same fetcher, installed here, as they need it.
+ * `<audio>`, `<source>`) carries no bearer. So every media reference `holdMedia` set aside is
+ * fetched here WITH the bearer and handed to the browser as a blob URL. A file that is refused or
+ * missing gets its original `src` back, so the broken-image mark says what happened rather than a
+ * blank. Widgets that load media only after hydration (a frame slideshow's frames) resolve each
+ * file through the same fetcher, installed here, as they need it.
  */
 async function attachPrivateMedia(body: HTMLElement): Promise<void> {
   installPrivateMedia(blobUrlOf, textOf);
-  const nodes = body.querySelectorAll<HTMLImageElement | HTMLMediaElement | HTMLSourceElement>(
-    'img[src^="/media/"], img[src^="/content-assets/"], video[src^="/media/"], audio[src^="/media/"], source[src^="/media/"]',
-  );
+  const nodes = body.querySelectorAll<HTMLImageElement | HTMLMediaElement | HTMLSourceElement>(`[${HELD_SRC}]`);
   let swapped = 0;
   await Promise.all(
     Array.from(nodes).map(async (node) => {
-      const src = node.getAttribute("src");
+      const src = node.getAttribute(HELD_SRC);
       if (!src) return;
       const shown = await resolveMedia(src);
-      if (shown === src) {
-        log.debug(`private media skipped: ${src}`);
-        return;
-      }
       node.src = shown;
-      swapped += 1;
+      node.removeAttribute(HELD_SRC);
+      if (shown === src) log.debug(`private media skipped: ${src}`);
+      else swapped += 1;
     }),
   );
   // A `<source>` swap only takes effect once its parent reloads.
@@ -184,11 +212,30 @@ async function attachPrivateMedia(body: HTMLElement): Promise<void> {
   if (swapped > 0) log.debug(`private lesson: ${swapped} media file(s) fetched with the bearer`);
 }
 
+/** Ask the API something it gates, as the reader. The first token may be one an earlier page saved,
+ *  and the server can still refuse it; a 401 is then an answer about that TOKEN, so this waits for
+ *  the sign-in to settle and asks once more before it is an answer about the reader. */
+async function asReader<T>(ask: (bearer?: string) => Promise<T>): Promise<T> {
+  try {
+    return await ask((await earlyBearer()) ?? undefined);
+  } catch (error) {
+    if (!(error instanceof ApiFailure) || error.status !== 401) throw error;
+    if ((await settled()).kind !== "authed") throw error;
+    log.debug("private lesson: asking again with a fresh token");
+    return ask();
+  }
+}
+
+interface Admitted {
+  readonly book: Book;
+  readonly index: SynapseIndex;
+}
+
 /** The book this lesson sits in, and the index the reader was admitted to — or null when the
  *  index cannot be read; the page still renders, without a rail or a counter. */
-async function admittedBook(segments: string[]): Promise<{ book: Book; index: SynapseIndex } | null> {
+async function admittedBook(segments: string[]): Promise<Admitted | null> {
   try {
-    const index = await fetchIndex();
+    const index = await asReader(fetchIndex);
     const book = bookOf(index, segments);
     return book ? { book, index } : null;
   } catch (error) {
@@ -205,18 +252,22 @@ async function admittedBook(segments: string[]): Promise<{ book: Book; index: Sy
  * would after a server render. The judge reads the suite from the same mounted source, so Submit
  * works; the Contents drawer clones the hidden sidebar source the public page also carries.
  */
-async function renderProblem(payload: LessonPayload, segments: string[]): Promise<void> {
+async function renderProblem(
+  payload: LessonPayload,
+  segments: string[],
+  admission: Promise<Admitted | null>,
+): Promise<void> {
   const main = root?.closest<HTMLElement>("main.shell-main");
   if (!main) return;
   const [descriptionMd, inlineEditorial] = problemContentSplit(payload.raw);
   const editorialMd = inlineEditorial.trim() !== "" ? inlineEditorial : (payload.editorial ?? "");
   const { renderLesson } = await import("../../lib/markdown/render");
   const descriptionHtml = await renderLesson(descriptionMd, { slugPath: segments.join("/") });
-  const admitted = await admittedBook(segments);
+  const admitted = await admission;
   const book = admitted?.book ?? null;
   const current = segments.join("/");
 
-  main.innerHTML = problemFrame({
+  const frame = problemFrame({
     title: payload.frontmatter.title,
     lede: payload.frontmatter.summary ?? null,
     bookName: humanize(payload.book.slug),
@@ -230,6 +281,7 @@ async function renderProblem(payload: LessonPayload, segments: string[]): Promis
     version: payload.version ?? null,
     leftPct: DEFAULT_LEFT_PCT,
   });
+  main.replaceChildren(holdMedia(frame));
   if (admitted) {
     const src = document.createElement("div");
     src.className = "pwb-sidebar-src";
@@ -247,17 +299,24 @@ async function renderProblem(payload: LessonPayload, segments: string[]): Promis
   pinned.className = "reader-nav reader-nav--pinned";
   main.append(pinned);
   const description = main.querySelector<HTMLElement>(".pwb-description");
-  if (description) await attachPrivateMedia(description);
+  // Started, not awaited: the workbench does not need the figures. Awaited at the end, so a failure
+  // still reaches `load`.
+  const media = description ? attachPrivateMedia(description) : Promise.resolve();
   document.title = `${payload.book.title} · ${payload.frontmatter.title} — Synapse`;
   // The problem island hydrates `.pwb[data-problem]` on import: the DOM is ready by now, so it
   // runs at once. Loaded here, not by the page script, because the page could not know the shape
   // of a lesson it was refused.
   await import("../problem");
+  await media;
   log.info(`private problem rendered client-side: /synapse/${current}`);
 }
 
-async function render(payload: LessonPayload, segments: string[]): Promise<void> {
-  if (payload.frontmatter.kind === "problem") return renderProblem(payload, segments);
+async function render(
+  payload: LessonPayload,
+  segments: string[],
+  admission: Promise<Admitted | null>,
+): Promise<void> {
+  if (payload.frontmatter.kind === "problem") return renderProblem(payload, segments, admission);
 
   const title = root?.querySelector<HTMLElement>("[data-private-title]");
   if (title) title.textContent = payload.frontmatter.title;
@@ -272,23 +331,27 @@ async function render(payload: LessonPayload, segments: string[]): Promise<void>
   root?.setAttribute("data-book-slug", payload.book.slug);
   root?.setAttribute("data-book-title", payload.book.title);
 
+  // The rail waits for the index alone, so it is in place before or after the prose, whichever
+  // the network decides.
+  const rail = admission.then((admitted) => {
+    const aside = root?.querySelector<HTMLElement>("[data-private-sidebar]");
+    if (admitted && aside) renderSidebar(aside, admitted.book, admitted.index, segments.join("/"));
+  });
+
   const { renderPreview, hydratePreview } = await import("../authoring/preview");
   const { bodyHtml } = await renderPreview(payload.raw, { slugPath: segments.join("/") });
   const body = root?.querySelector<HTMLElement>("[data-private-body]");
   if (!body) return;
-  body.innerHTML = bodyHtml;
+  body.replaceChildren(holdMedia(bodyHtml));
+  status("");
   // Start the media fetch, but do not wait for it here: a private lesson video is fetched whole
   // with the bearer (tens of MB), and the widgets, pager, sidebar and chrome below do not need it.
   // The media nodes are collected synchronously before the first await, so the hydrators' DOM
   // changes cannot hide one from the swap. Awaited at the end so a failure still reaches `load`.
   const media = attachPrivateMedia(body);
   await hydratePreview(body);
-  status("");
   renderPager(payload);
-
-  const admitted = await admittedBook(segments);
-  const aside = root?.querySelector<HTMLElement>("[data-private-sidebar]");
-  if (admitted && aside) renderSidebar(aside, admitted.book, admitted.index, segments.join("/"));
+  await rail;
   renderUpNext(payload);
   // The reader chrome (sidebar faces, reader menu + scrubber, outline, scroll-to-top) reads the
   // rendered headings and the sidebar once, at init, so it loads only now that both are in the
@@ -302,10 +365,18 @@ async function render(payload: LessonPayload, segments: string[]): Promise<void>
   log.info(`private lesson rendered client-side: /synapse/${segments.join("/")}`);
 }
 
+/** Load the renderer before there is anything to render. The fence is the point of the call: the
+ *  first one starts the highlighter (a wasm engine), which every later render then shares. */
+function warmRenderer(): void {
+  void import("../authoring/preview");
+  void import("../../lib/markdown/render").then(({ renderLesson }) => renderLesson("```text\nwarm\n```"));
+}
+
 async function load(segments: string[]): Promise<void> {
   status("Checking your access…");
+  const admission = admittedBook(segments);
   try {
-    await render(await fetchLesson(segments), segments);
+    await render(await asReader((bearer) => fetchLesson(segments, bearer)), segments, admission);
   } catch (error) {
     if (error instanceof ApiFailure && error.status === 403) {
       status("This book is private, and you are not on its reader list. Ask the site admin to add you.");
@@ -318,25 +389,19 @@ async function load(segments: string[]): Promise<void> {
   }
 }
 
-function start(): void {
+async function start(): Promise<void> {
   if (!root) return;
   const segments = (root.dataset.privateLesson ?? "").split("/").filter((s) => s !== "");
-  let handled = false;
-  const settle = () => {
-    const state = getState();
-    if (state.kind === "loading" || handled) return;
-    handled = true;
-    unsubscribe();
-    if (state.kind === "anonymous") {
-      status("Sign in to read this book.", { label: "Sign in", run: () => signIn() });
-      log.info("private lesson: anonymous, waiting for a sign-in");
-      return;
-    }
-    void load(segments);
-  };
-  const unsubscribe = subscribe(settle);
-  void boot().then(settle);
-  settle();
+  // Somebody has signed in on this browser, so there is very likely a lesson to render: say what is
+  // happening instead of the shell's "Sign in", and use the wait.
+  if (hasSavedSession()) {
+    status("Checking your access…");
+    warmRenderer();
+  }
+  void boot();
+  if (await earlyBearer()) return load(segments);
+  status("Sign in to read this book.", { label: "Sign in", run: () => signIn() });
+  log.info("private lesson: anonymous, waiting for a sign-in");
 }
 
-start();
+void start();

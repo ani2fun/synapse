@@ -35,6 +35,9 @@ export async function refreshPrivateShelf(): Promise<void> {
     mountPrivateShelf(null);
     return;
   }
+  // A private lesson builds its rail from the reader's own index, shelf included, and may do so
+  // before the session has settled. The same index a second time would draw the same shelf.
+  if (document.querySelector(`[${SHELF_ATTR}]`)) return;
   try {
     const index = await fetchIndex();
     const mounted = mountPrivateShelf(index);
