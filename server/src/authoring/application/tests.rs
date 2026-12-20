@@ -502,3 +502,26 @@ async fn a_forge_that_keeps_no_files_serves_the_page_and_claims_no_proposal_text
         .unwrap();
     assert!(again.reused, "the dry-run branch is still revised");
 }
+
+// ── two submits at once ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_double_submit_revises_the_proposal_the_first_one_opened() {
+    use crate::authoring::infrastructure::DryRunForge;
+
+    let h = harness_with(
+        FakeSource::holding(ORIGINAL),
+        fakes::Yielding(DryRunForge::new("ani2fun/synapse-content", "main")),
+        &["ani2fun"],
+    );
+    let (who, path, from) = (ani2fun(), page(), base());
+    let (one, two) = tokio::join!(
+        h.service.propose(Some(&who), &path, EDITED, &from, None),
+        h.service.propose(Some(&who), &path, EDITED, &from, None),
+    );
+
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_eq!(one.request.location().branch, two.request.location().branch);
+    assert!(one.reused != two.reused, "one opened it, the other revised it");
+    assert_eq!(h.repo.all().len(), 1, "one change request");
+}

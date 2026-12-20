@@ -149,11 +149,16 @@ impl EditRequestRepository for FakeRepo {
             .max()
             .unwrap_or(0))
     }
+    /// Refuses a second row for one branch, as the store's unique key does.
     async fn save(&self, request: &EditRequest) -> Result<(), AuthoringError> {
-        self.rows
-            .lock()
-            .unwrap()
-            .insert(request.location().branch.clone(), request.clone());
+        let mut rows = self.rows.lock().unwrap();
+        let branch = &request.location().branch;
+        if rows.contains_key(branch) {
+            return Err(AuthoringError::SourceMoved(
+                request.location().lesson_path.clone(),
+            ));
+        }
+        rows.insert(branch.clone(), request.clone());
         Ok(())
     }
     async fn update(&self, request: &EditRequest) -> Result<(), AuthoringError> {
@@ -304,6 +309,44 @@ impl ContentForge for DeadForge {
     }
     async fn pull_request_state(&self, _n: u64) -> Result<ForgePrState, AuthoringError> {
         panic!("the forge must not be reached")
+    }
+}
+
+/// A forge that gives way before every commit, so two submits running together interleave the way
+/// two requests do against a real forge.
+pub struct Yielding<F>(pub F);
+
+impl<F: ContentForge> ContentForge for Yielding<F> {
+    fn mode(&self) -> &'static str {
+        self.0.mode()
+    }
+    async fn commit_file(
+        &self,
+        branch: &str,
+        file_path: &str,
+        content: &str,
+        message: &str,
+        replaces: &str,
+    ) -> Result<String, AuthoringError> {
+        tokio::task::yield_now().await;
+        self.0
+            .commit_file(branch, file_path, content, message, replaces)
+            .await
+    }
+    async fn read_file(&self, branch: &str, file_path: &str) -> Result<Option<String>, AuthoringError> {
+        self.0.read_file(branch, file_path).await
+    }
+    async fn open_pull_request(
+        &self,
+        branch: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<Option<PullRequestRef>, AuthoringError> {
+        tokio::task::yield_now().await;
+        self.0.open_pull_request(branch, title, body).await
+    }
+    async fn pull_request_state(&self, number: u64) -> Result<ForgePrState, AuthoringError> {
+        self.0.pull_request_state(number).await
     }
 }
 
