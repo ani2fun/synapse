@@ -162,5 +162,7 @@ if [[ -z "$api_ready" ]]; then
   exit 1
 fi
 echo "→ api :$api_port up"
+# The server migrates before it binds, so the tables exist by now.
+./dev-tools/seed-dev-grants
 
 cd web && exec npx astro dev

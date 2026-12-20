@@ -79,6 +79,7 @@ for _ in $(seq 1 60); do curl -sf "http://localhost:$SYNAPSE_PORT/api/health" >/
 curl -sf "http://localhost:$SYNAPSE_PORT/api/health" >/dev/null || {
   echo "✗ the API never became ready — its log:"; sed 's/^/    /' /tmp/e2e-auth-server.log; exit 1;
 }
+./dev-tools/seed-dev-grants
 for _ in $(seq 1 60); do curl -sf "http://localhost:$WEB_PORT/" >/dev/null && break; sleep 1; done
 curl -sf "http://localhost:$WEB_PORT/" >/dev/null || {
   echo "✗ astro dev never came up — its log:"; sed 's/^/    /' /tmp/e2e-auth-web.log; exit 1;

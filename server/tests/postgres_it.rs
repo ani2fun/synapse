@@ -247,17 +247,41 @@ async fn the_full_submit_judge_poll_flow() {
 }
 
 #[tokio::test]
-async fn the_allowlist_migration_seeds_the_dev_users() {
+async fn the_migrations_grant_nobody_anything() {
+    let Some(pool) = gated_pool().await else { return };
+    // A name in a migration is a grant in every database, production's too, and there anyone can
+    // own it: usernames come from GitHub.
+    for table in [
+        "submission_allowlist",
+        "content_editor_allowlist",
+        "listen_allowlist",
+    ] {
+        let seeded: i64 = sqlx::query_scalar(&format!(
+            "select count(*) from {table} where note = 'dev realm seed'"
+        ))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(seeded, 0, "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_grant_is_found_whatever_the_case_of_the_name() {
     use synapse_server::submission::application::SubmissionAllowlist;
     use synapse_server::submission::infrastructure::PostgresSubmissionAllowlist;
     let Some(pool) = gated_pool().await else { return };
     let allowlist = PostgresSubmissionAllowlist::new(pool);
-    assert!(allowlist.is_allowed(&username("tester")).await.unwrap(), "seeded");
-    assert!(allowlist.is_allowed(&username("test1")).await.unwrap(), "seeded");
-    assert!(!allowlist.is_allowed(&username("stranger")).await.unwrap());
-    // The migration seeds lowercase; a caller who signs in as "Tester" is canonicalised to the
-    // same row rather than to a miss.
-    assert!(allowlist.is_allowed(&username("TESTER")).await.unwrap());
+    let name = username("it-allowlist-case");
+    allowlist.grant(&name, None).await.unwrap();
+    assert!(
+        allowlist
+            .is_allowed(&username("IT-Allowlist-Case"))
+            .await
+            .unwrap()
+    );
+    allowlist.revoke(&name).await.unwrap();
+    assert!(!allowlist.is_allowed(&name).await.unwrap());
 }
 
 #[tokio::test]
