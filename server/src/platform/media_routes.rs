@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -22,6 +21,7 @@ use axum::routing::get;
 use crate::catalog::application::{Audiences, Viewer};
 use crate::catalog::infrastructure::MountedSources;
 use crate::identity::http::{LiveIdentityService, optional_user};
+use crate::platform::file_body;
 
 const MEDIA_CACHE: &str = "public, max-age=3600";
 const PRIVATE_MEDIA_CACHE: &str = "private, no-store";
@@ -61,6 +61,14 @@ impl MediaRoutes {
     }
 }
 
+/// A file found under some source's `_media/`, not yet read.
+struct Found {
+    source_id: String,
+    path: PathBuf,
+    len: u64,
+    content_type: &'static str,
+}
+
 async fn media(
     state: axum::extract::State<MediaRoutes>,
     axum::extract::Path(rest): axum::extract::Path<String>,
@@ -78,78 +86,89 @@ async fn media(
         roots.iter().find_map(|(source_id, root)| {
             let root_real = root.canonicalize().ok()?;
             let target = root.join(&rest).canonicalize().ok()?;
-            if target.starts_with(&root_real) && target.is_file() {
-                std::fs::read(&target)
-                    .ok()
-                    .map(|bytes| (source_id.clone(), bytes, content_type_of(&target)))
-            } else {
-                None
+            if !(target.starts_with(&root_real) && target.is_file()) {
+                return None;
             }
+            Some(Found {
+                source_id: source_id.clone(),
+                len: target.metadata().ok()?.len(),
+                content_type: content_type_of(&target),
+                path: target,
+            })
         })
     })
     .await
     .ok()
     .flatten();
-    let Some((source_id, bytes, content_type)) = found else {
+    let Some(found) = found else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    // The file belongs to a private source: the same gate its prose gets, with the same two
-    // answers. Verified only here, so a public file never pays for the check.
-    let audience = state.audiences.of(&source_id);
-    let cache = if audience.is_private() {
-        let viewer = match optional_user(&state.identity, &headers).await {
-            Ok(Some(user)) => Viewer::User(user.username),
-            Ok(None) => Viewer::Anonymous,
-            Err((status, body)) => return (status, axum::Json(body.0)).into_response(),
-        };
-        if !audience.admits(&viewer) {
-            let status = if matches!(viewer, Viewer::Anonymous) {
-                StatusCode::UNAUTHORIZED
-            } else {
-                StatusCode::FORBIDDEN
-            };
-            return (status, [(header::CACHE_CONTROL, PRIVATE_MEDIA_CACHE)]).into_response();
-        }
-        PRIVATE_MEDIA_CACHE
-    } else {
-        MEDIA_CACHE
+    let cache = match gate(&state, &found.source_id, &headers).await {
+        Ok(cache) => cache,
+        Err(refused) => return refused,
     };
-    let total = bytes.len();
+    // A single satisfiable range → 206 with Content-Range (video scrubbing et al.).
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| parse_range(v, total));
-    match range {
-        // A single satisfiable range → 206 with Content-Range (video scrubbing et al.).
-        Some((start, end)) => {
-            let slice = bytes[start..=end].to_vec();
-            Response::builder()
-                .status(StatusCode::PARTIAL_CONTENT)
-                .header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
-                .header(header::CACHE_CONTROL, HeaderValue::from_static(cache))
-                .header(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"))
-                .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
-                .body(Body::from(slice))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-        }
-        None => Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
-            .header(header::CACHE_CONTROL, HeaderValue::from_static(cache))
-            .header(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"))
-            .body(Body::from(bytes))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        .and_then(|v| parse_range(v, found.len));
+    let (status, start, len) = match range {
+        Some((start, end)) => (StatusCode::PARTIAL_CONTENT, start, end - start + 1),
+        None => (StatusCode::OK, 0, found.len),
+    };
+    // Read only now, after the gate, and only as fast as the client takes it.
+    let Ok(body) = file_body::streamed(&found.path, start, len).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut response = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, HeaderValue::from_static(found.content_type))
+        .header(header::CACHE_CONTROL, HeaderValue::from_static(cache))
+        .header(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"))
+        .header(header::CONTENT_LENGTH, len);
+    if status == StatusCode::PARTIAL_CONTENT {
+        response = response.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{}", start + len - 1, found.len),
+        );
     }
+    response
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// The Cache-Control a file of `source_id` is served with, or the refusal. A private source's
+/// file gets the gate its prose gets, with the same two answers; the bearer is verified only
+/// here, so a public file never pays for the check.
+async fn gate(state: &MediaRoutes, source_id: &str, headers: &HeaderMap) -> Result<&'static str, Response> {
+    let audience = state.audiences.of(source_id);
+    if !audience.is_private() {
+        return Ok(MEDIA_CACHE);
+    }
+    let viewer = match optional_user(&state.identity, headers).await {
+        Ok(Some(user)) => Viewer::User(user.username),
+        Ok(None) => Viewer::Anonymous,
+        Err((status, body)) => return Err((status, axum::Json(body.0)).into_response()),
+    };
+    if audience.admits(&viewer) {
+        return Ok(PRIVATE_MEDIA_CACHE);
+    }
+    let status = if matches!(viewer, Viewer::Anonymous) {
+        StatusCode::UNAUTHORIZED
+    } else {
+        StatusCode::FORBIDDEN
+    };
+    Err((status, [(header::CACHE_CONTROL, PRIVATE_MEDIA_CACHE)]).into_response())
 }
 
 /// `bytes=start[-end]` (a single range; suffix/multi ranges fall back to the full 200).
 /// Out-of-bounds → `None` (full response): a malformed or unsatisfiable range degrades to the
 /// full 200 rather than erroring.
-fn parse_range(value: &str, total: usize) -> Option<(usize, usize)> {
+fn parse_range(value: &str, total: u64) -> Option<(u64, u64)> {
     let spec = value.strip_prefix("bytes=")?;
     let (start, end) = spec.split_once('-')?;
-    let start: usize = start.parse().ok()?;
-    let end: usize = if end.is_empty() {
+    let start: u64 = start.parse().ok()?;
+    let end: u64 = if end.is_empty() {
         total.checked_sub(1)?
     } else {
         end.parse().ok()?
