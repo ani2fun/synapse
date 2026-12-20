@@ -520,3 +520,129 @@ async fn an_audience_is_published_before_anything_is_fetched() {
     sync.tick().await;
     assert_eq!(*fetcher.private_while_fetching.lock().unwrap(), Some(true));
 }
+
+// ── what a failure costs ─────────────────────────────────────────────────────
+
+/// Serves one commit, whose archive is whatever `archive` holds, and counts every pull. The head
+/// moves when a test says so.
+struct Moving {
+    head: Mutex<(String, Vec<u8>)>,
+    attempts: Mutex<usize>,
+    pulls: Mutex<usize>,
+}
+
+impl Moving {
+    fn at(sha: &str, archive: Vec<u8>) -> Self {
+        Self {
+            head: Mutex::new((sha.to_owned(), archive)),
+            attempts: Mutex::new(0),
+            pulls: Mutex::new(0),
+        }
+    }
+
+    fn moves_to(&self, sha: &str, archive: Vec<u8>) {
+        *self.head.lock().unwrap() = (sha.to_owned(), archive);
+    }
+}
+
+impl ContentFetcher for Moving {
+    async fn fetch(&self, _: &str, _: &str, known: Option<&str>) -> Result<Fetched, FetchError> {
+        *self.attempts.lock().unwrap() += 1;
+        let (sha, archive) = self.head.lock().unwrap().clone();
+        if known == Some(sha.as_str()) {
+            return Ok(Fetched::Unchanged);
+        }
+        *self.pulls.lock().unwrap() += 1;
+        Ok(Fetched::Archive {
+            sha,
+            archive: SpooledArchive::from_bytes(&std::env::temp_dir(), &archive).unwrap(),
+        })
+    }
+}
+
+fn sync_over<F: ContentFetcher>(
+    registry: &Arc<FakeRegistry>,
+    fetcher: &Arc<F>,
+    cache: &Path,
+) -> ContentSync<FakeRegistry, F> {
+    ContentSync::new(
+        Arc::clone(registry),
+        Arc::clone(fetcher),
+        ContentCache::new(cache),
+        MountedSources::new(Vec::new()),
+        Placements::default(),
+        Audiences::default(),
+        MountOrder::pinned(Vec::new(), Vec::new()),
+    )
+}
+
+/// An archive the cache refuses was downloaded again on every tick, a gigabyte at a time for the
+/// largest. The same commit is refused the same way, so it is pulled once; a new commit is pulled.
+#[tokio::test]
+async fn a_refused_archive_is_not_downloaded_again_until_the_branch_moves() {
+    let cache = tempfile::tempdir().unwrap();
+    let registry = Arc::new(FakeRegistry::with(record(&[])));
+    let fetcher = Arc::new(Moving::at("bad1234", b"not a gzip archive".to_vec()));
+    let sync = sync_over(&registry, &fetcher, cache.path());
+
+    for _ in 0..3 {
+        sync.tick().await;
+    }
+    assert_eq!(*fetcher.pulls.lock().unwrap(), 1);
+    assert_eq!(
+        *fetcher.attempts.lock().unwrap(),
+        3,
+        "the cheap head check still runs"
+    );
+    let row = registry.list().await.unwrap().into_iter().next().unwrap();
+    assert!(
+        row.last_error
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("unreadable archive"),
+        "{row:?}"
+    );
+
+    fetcher.moves_to(
+        "good567",
+        guide_archive("java", "---\ntitle: What Java Is\nsummary: s\n---\nFIXED"),
+    );
+    sync.tick().await;
+    assert_eq!(*fetcher.pulls.lock().unwrap(), 2);
+    let row = registry.list().await.unwrap().into_iter().next().unwrap();
+    assert_eq!(row.last_sha.as_deref(), Some("good567"));
+    assert_eq!(row.last_error, None);
+}
+
+/// A source that keeps failing is asked less and less often — at minutes 0, 1, 3 and 7 of ten —
+/// and a requested sync asks at once.
+#[tokio::test(start_paused = true)]
+async fn a_failing_source_waits_longer_each_time_and_a_requested_sync_asks_at_once() {
+    struct Missing(Mutex<usize>);
+    impl ContentFetcher for Missing {
+        async fn fetch(&self, repo: &str, _: &str, _: Option<&str>) -> Result<Fetched, FetchError> {
+            *self.0.lock().unwrap() += 1;
+            Err(FetchError::NotFound(repo.to_owned()))
+        }
+    }
+
+    let cache = tempfile::tempdir().unwrap();
+    let registry = Arc::new(FakeRegistry::with(record(&[])));
+    let fetcher = Arc::new(Missing(Mutex::new(0)));
+    let sync = sync_over(&registry, &fetcher, cache.path());
+
+    let mut asked_at = Vec::new();
+    for minute in 0..=10 {
+        let before = *fetcher.0.lock().unwrap();
+        sync.tick().await;
+        if *fetcher.0.lock().unwrap() > before {
+            asked_at.push(minute);
+        }
+        tokio::time::advance(Duration::from_mins(1)).await;
+    }
+    assert_eq!(asked_at, vec![0, 1, 3, 7]);
+
+    sync.forgive();
+    sync.tick().await;
+    assert_eq!(*fetcher.0.lock().unwrap(), 5);
+}

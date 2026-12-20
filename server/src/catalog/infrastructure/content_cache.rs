@@ -73,7 +73,7 @@ impl ContentCache {
         }
         fs::create_dir_all(&commit_dir).map_err(|e| io_failed(&e))?;
 
-        if let Err(error) = unpack(archive, &commit_dir) {
+        if let Err(error) = unpack(archive, &commit_dir, sha) {
             // Never leave a partial tree where `current` might later be pointed at it.
             let _ = fs::remove_dir_all(&commit_dir);
             return Err(error);
@@ -144,7 +144,7 @@ fn prune_other_commits(source_dir: &Path, keep: &str) {
 /// GitHub roots its tarballs at `{owner}-{repo}-{sha7}/`, so one leading component is stripped —
 /// which is also why the guard cannot simply trust `Archive::unpack`'s own checks: the paths are
 /// rewritten here, and a rewritten path must be re-validated.
-fn unpack(archive: impl Read, dest: &Path) -> Result<(), FetchError> {
+fn unpack(archive: impl Read, dest: &Path, sha: &str) -> Result<(), FetchError> {
     let mut tar = tar::Archive::new(GzDecoder::new(archive));
     // Symlinks and hard links are the sharpest edge in an untrusted archive: a link may point
     // outside `dest`, and a later regular entry written "through" it escapes. Prose needs
@@ -196,14 +196,17 @@ fn unpack(archive: impl Read, dest: &Path) -> Result<(), FetchError> {
 
         written_entries += 1;
         if written_entries > MAX_ENTRIES {
-            return Err(FetchError::TooLarge(format!("over {MAX_ENTRIES} entries")));
+            return Err(FetchError::TooLarge {
+                sha: sha.to_owned(),
+                detail: format!("over {MAX_ENTRIES} entries"),
+            });
         }
         written_bytes = written_bytes.saturating_add(entry.header().size().unwrap_or(0));
         if written_bytes > MAX_UNPACKED_BYTES {
-            return Err(FetchError::TooLarge(format!(
-                "unpacks to over {} MiB",
-                MAX_UNPACKED_BYTES / (1024 * 1024)
-            )));
+            return Err(FetchError::TooLarge {
+                sha: sha.to_owned(),
+                detail: format!("unpacks to over {} MiB", MAX_UNPACKED_BYTES / (1024 * 1024)),
+            });
         }
 
         if let Some(parent) = target.parent() {

@@ -87,9 +87,11 @@ pub enum FetchError {
     /// on a source that cannot answer — off the very quota that is trying to refill.
     #[error("rate limited, resets in {seconds}s")]
     RateLimited { seconds: u64 },
-    /// The archive exceeded the size or entry cap. Refused loudly rather than unpacked partially.
-    #[error("archive refused: {0}")]
-    TooLarge(String),
+    /// The archive of commit `sha` exceeded the size or entry cap. Refused loudly rather than
+    /// unpacked partially — and, because the same commit will be just as large next time, the
+    /// sync loop does not download it again (`ContentSync`).
+    #[error("archive refused: {detail}")]
+    TooLarge { sha: String, detail: String },
     #[error("unreadable archive: {0}")]
     Malformed(String),
     #[error("transport error: {0}")]
