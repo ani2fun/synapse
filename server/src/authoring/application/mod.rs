@@ -298,16 +298,18 @@ where
         let Some(existing) = self.repo.open_for(username, lesson_path).await? else {
             return Ok(None);
         };
-        // A dry-run row has no pull request to ask about; its branch is the only artifact, so it
-        // stays reusable.
-        let Some(number) = existing.pull_request().map(|pr| pr.number) else {
-            return Ok(Some(existing));
+        let state = match self.forges.forge_for(&existing.location().repo).await {
+            // The repository is no longer configured: its branch can be neither reached nor
+            // revised, so the proposal is settled and the edit starts a new one where the page
+            // lives now.
+            None => ForgePrState::Missing,
+            Some(forge) => match existing.pull_request().map(|pr| pr.number) {
+                Some(number) => forge.pull_request_state(number).await?,
+                // A dry-run row has no pull request to ask about; its branch is the only
+                // artifact, so it stays reusable.
+                None => ForgePrState::Open,
+            },
         };
-        let state = self
-            .forge_at(&existing.location().repo)
-            .await?
-            .pull_request_state(number)
-            .await?;
         if state == ForgePrState::Open {
             return Ok(Some(existing));
         }

@@ -370,8 +370,9 @@ impl<F: ContentForge> Forges for OneForge<F> {
         Some(self.1.clone())
     }
 
-    async fn forge_for(&self, _repo: &str) -> Option<Self::Forge> {
-        Some(Arc::clone(&self.0))
+    /// Only the configured repository has a forge.
+    async fn forge_for(&self, repo: &str) -> Option<Self::Forge> {
+        (repo == self.1.repo).then(|| Arc::clone(&self.0))
     }
 }
 
