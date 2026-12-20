@@ -87,5 +87,5 @@ async fn an_unknown_slug_is_a_404_api_error() {
 
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(json["error"], "No such post");
-    assert_eq!(cache, None, "errors are never cached");
+    assert_eq!(cache.as_deref(), Some("no-store"), "errors are never cached");
 }

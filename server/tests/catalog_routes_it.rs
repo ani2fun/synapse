@@ -111,7 +111,11 @@ async fn missing_lessons_404_with_the_api_error_envelope_uncached() {
     let (status, cache, json) = get(common::app_over(tmp.path()), "/api/synapse/learn/nope").await;
 
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(cache, None, "errors must never carry the cache header");
+    assert_eq!(
+        cache.as_deref(),
+        Some("no-store"),
+        "an error must say outright that no cache may keep it"
+    );
     assert_eq!(json["error"], "Not found");
     assert!(json["detail"].is_string());
 }
@@ -126,8 +130,18 @@ async fn an_invalid_index_is_a_500_api_error() {
     let (status, cache, json) = get(common::app_over(tmp.path()), "/api/synapse/index").await;
 
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(cache, None);
+    assert_eq!(cache.as_deref(), Some("no-store"));
     assert_eq!(json["error"], "Catalog index invalid");
+}
+
+/// An answer the edge itself gives, with no handler involved, is an error like any other: a
+/// route that does not exist must not be kept by a cache either.
+#[tokio::test]
+async fn an_error_outside_the_content_routes_is_not_stored_either() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (status, cache, _) = get(common::app_over(tmp.path()), "/api/no-such-route").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(cache.as_deref(), Some("no-store"));
 }
 
 #[tokio::test]

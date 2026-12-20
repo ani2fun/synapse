@@ -282,8 +282,11 @@ where
         .layer(compression());
     // Edge limits sit INSIDE tracing and outside everything else: a request killed by the
     // timeout should still produce a span saying so, but nothing below should get the chance
-    // to read an unbounded body first.
-    let bounded = platform::limits::apply(stamped);
+    // to read an unbounded body first. The error cache policy wraps them, so their own 413
+    // and 504 leave as `no-store` too.
+    let bounded = platform::limits::apply(stamped).layer(axum::middleware::from_fn(
+        platform::content_cache_control::no_store_on_errors,
+    ));
     // Tracing wraps everything, outside even compression: a span that starts
     // inside the header layers cannot report on them, and a request rejected at the edge is
     // exactly the one worth having a trace for.
