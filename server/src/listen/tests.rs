@@ -13,7 +13,7 @@ use futures_util::StreamExt;
 use synapse_shared::listen::{LISTEN_MAX_REQUEST_CHARS, LISTEN_MAX_UNIT_CHARS};
 use tokio::sync::Semaphore;
 
-use super::narrate::Narrator;
+use super::narrate::{Narrator, Places};
 use super::*;
 use crate::identity::domain::Username;
 use crate::platform::admission::Admission;
@@ -162,6 +162,14 @@ async fn a_ticket_names_its_reader_until_it_lapses() {
     assert!(tickets.redeem(&id).is_none(), "lapsed");
 }
 
+#[tokio::test]
+async fn a_revoked_ticket_is_gone_at_once() {
+    let tickets = Tickets::new(Duration::from_mins(10));
+    let id = tickets.issue(Username::parse("ada").unwrap(), narration(&["Hello."]));
+    tickets.revoke(&id);
+    assert!(tickets.redeem(&id).is_none());
+}
+
 // ── NARRATOR ──────────────────────────────────────────────────────────────────────────────────
 
 /// Says every unit as its own text; fails any unit containing "FAIL". Records what it was asked.
@@ -190,11 +198,17 @@ fn narrator(dir: &std::path::Path) -> (Narrator<FakeEngine>, Arc<FakeEngine>) {
     (narrator, engine)
 }
 
+fn places(admission: &Arc<Admission>) -> Places {
+    Places {
+        admission: Arc::clone(admission),
+        reader: "ada".to_owned(),
+    }
+}
+
 /// Drain a stream into (the bytes it produced, whether it ended in an error).
 async fn drain(narrator: Narrator<FakeEngine>, said: Narration) -> (String, bool) {
     let admission = Arc::new(Admission::new(1, 1));
-    let hold = admission.admit("ada").unwrap();
-    let mut stream = Box::pin(narrator.stream(Arc::new(said), 0, hold));
+    let mut stream = Box::pin(narrator.stream(Arc::new(said), 0, places(&admission)));
     let mut out = String::new();
     while let Some(chunk) = stream.next().await {
         match chunk {
@@ -203,12 +217,57 @@ async fn drain(narrator: Narrator<FakeEngine>, said: Narration) -> (String, bool
         }
     }
     drop(stream);
-    assert_eq!(
-        admission.in_flight(),
-        0,
-        "the place is given back when the stream is dropped"
-    );
+    assert_eq!(admission.in_flight(), 0, "no place outlives the stream");
     (out, false)
+}
+
+/// A paused `<audio>` keeps its connection but stops pulling. Between chunks the stream holds no
+/// place, so paused players cannot shut other readers out.
+#[tokio::test]
+async fn a_stream_nobody_is_pulling_holds_no_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (narrator, _) = narrator(dir.path());
+    let admission = Arc::new(Admission::new(1, 1));
+    let mut stream = Box::pin(narrator.stream(Arc::new(narration(&["One.", "Two."])), 0, places(&admission)));
+
+    let first = stream.next().await.unwrap().unwrap();
+
+    assert_eq!(first, Bytes::from("[One.]"));
+    assert_eq!(admission.in_flight(), 0, "the paused stream holds nothing");
+    assert!(
+        admission.admit("bob").is_ok(),
+        "another reader gets the only place"
+    );
+}
+
+/// A playing stream that finds the queue full waits for a place, and goes on once one is free,
+/// rather than ending the lesson.
+#[tokio::test]
+async fn a_stream_waits_for_a_place_rather_than_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (narrator, engine) = narrator(dir.path());
+    let admission = Arc::new(Admission::new(1, 1));
+    let blocker = admission.admit("bob").unwrap();
+    let draining = tokio::spawn({
+        let admission = Arc::clone(&admission);
+        async move {
+            let stream = narrator.stream(Arc::new(narration(&["One.", "Two."])), 0, places(&admission));
+            stream.map(|chunk| chunk.unwrap()).collect::<Vec<_>>().await
+        }
+    });
+
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        engine.asked.lock().unwrap().is_empty(),
+        "nothing is said without a place"
+    );
+    drop(blocker);
+
+    let chunks = tokio::time::timeout(Duration::from_secs(5), draining)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(chunks, vec![Bytes::from("[One.]"), Bytes::from("[Two.]")]);
 }
 
 #[tokio::test]

@@ -364,9 +364,11 @@ async fn app_unreachable(issuer: &str) -> (Router, tempfile::TempDir) {
     app(issuer, pool, "http://127.0.0.1:9", Admission::new(2, 4))
 }
 
-/// A reader already holding their streams is refused a third at once, not queued.
+/// A stream whose body is held but not read, as a paused player's is, gives its place back once
+/// its first unit is said: the same reader, at a limit of one stream, starts another listen
+/// whose first unit the engine must say.
 #[tokio::test]
-async fn a_reader_at_the_stream_limit_is_refused() {
+async fn a_paused_stream_gives_its_place_back() {
     let Some(pool) = common::gated_pool().await else {
         return;
     };
@@ -375,16 +377,50 @@ async fn a_reader_at_the_stream_limit_is_refused() {
     let (app, _cache) = app(&issuer, pool, &speech.uri(), Admission::new(1, 4));
     grant(&app, &issuer, "it-listen-busy").await;
     let reader = common::mint(&issuer, "it-listen-busy");
-    let mp3 = ticket(&app, &reader, &["One.", "Two."]).await;
-    // The first stream's body is held, not drained, so its place stays taken.
+    let first = ticket(&app, &reader, &["One.", "Two."]).await;
+    let other = ticket(&app, &reader, &["Three.", "Four."]).await;
     let held = app
         .clone()
-        .oneshot(request("GET", &mp3, None, None))
+        .oneshot(request("GET", &first, None, None))
         .await
         .unwrap();
     assert_eq!(held.status(), StatusCode::OK);
-    let (status, body) = send(&app, request("GET", &mp3, None, None)).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(json_of(&body)["error"], "Already listening");
+
+    let (status, body) = send(&app, request("GET", &other, None, None)).await;
+
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     drop(held);
+}
+
+/// A ticket renews itself while its page plays, so a reader taken off the listen list loses it
+/// on its next use rather than when it lapses.
+#[tokio::test]
+async fn a_reader_taken_off_the_list_loses_their_ticket() {
+    let Some(pool) = common::gated_pool().await else {
+        return;
+    };
+    let issuer = common::stub_realm().await;
+    let speech = engine(200).await;
+    let (app, _cache) = app(&issuer, pool, &speech.uri(), Admission::new(2, 4));
+    grant(&app, &issuer, "it-listen-revoked").await;
+    let reader = common::mint(&issuer, "it-listen-revoked");
+    let mp3 = ticket(&app, &reader, &["One."]).await;
+    let marks = format!("{}/marks", mp3.trim_end_matches(".mp3"));
+    let admin = common::mint(&issuer, "tester");
+    let (status, _) = send(
+        &app,
+        request(
+            "DELETE",
+            "/api/admin/listeners/it-listen-revoked",
+            Some(&admin),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(&app, request("GET", &marks, None, None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send(&app, request("GET", &mp3, None, None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the ticket is gone");
 }

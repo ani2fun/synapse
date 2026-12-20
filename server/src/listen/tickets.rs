@@ -73,6 +73,11 @@ impl Tickets {
         id
     }
 
+    /// Withdraw a ticket at once, as when its reader has left the listen list.
+    pub fn revoke(&self, id: &str) {
+        lock_unpoisoned(&self.issued).remove(id);
+    }
+
     /// The reader and narration a live ticket names, renewing it; `None` once it has lapsed or
     /// never existed.
     pub fn redeem(&self, id: &str) -> Option<(Username, Arc<Narration>)> {

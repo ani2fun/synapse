@@ -3051,6 +3051,15 @@ export interface operations {
                     "application/json": components["schemas"]["ListenMarksDto"];
                 };
             };
+            /** @description The reader is no longer on the listen list; the ticket is withdrawn */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description The ticket lapsed */
             404: {
                 headers: {
