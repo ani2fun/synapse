@@ -9,6 +9,7 @@
 
 mod message;
 mod ports;
+mod turns;
 
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ use crate::authoring::domain::validation::{blob_id, fingerprint, normalise, vali
 use crate::authoring::domain::{EditRequest, EditRequestId, ProposalLocation};
 use crate::catalog::domain::content_tree::PRIMARY_SOURCE_ID;
 use crate::identity::domain::Username;
+use turns::Turns;
 
 pub use ports::{
     AuthoringError, ContentEditorEntry, ContentEditors, ContentForge, EditRequestRepository, Editor,
@@ -79,6 +81,8 @@ pub struct ProposeEdit<Source, Editors, Repo, Forge> {
     /// Every configured forge, selected per edit. A satellite guide repo's lesson opens its pull
     /// request against THAT repository, not the monorepo.
     forges: Arc<Forge>,
+    /// One submit at a time per contributor and page.
+    turns: Turns,
 }
 
 impl<Source, Editors, Repo, Forge> ProposeEdit<Source, Editors, Repo, Forge>
@@ -110,6 +114,7 @@ where
             editors,
             repo,
             forges,
+            turns: Turns::default(),
         }
     }
 
@@ -246,6 +251,7 @@ where
     ) -> Result<Proposal, AuthoringError> {
         let username = self.authorize(editor).await?;
         let joined = lesson_path.join("/");
+        let _turn = self.turns.take(username.as_str(), &joined).await;
         let file = self
             .source
             .file_for(&username, lesson_path)

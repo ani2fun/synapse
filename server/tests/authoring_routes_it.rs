@@ -400,3 +400,43 @@ async fn content_editor_admin_gate_and_verbs() {
 
     clean(&pool, editor).await;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE STORE — a second row for one branch
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Two submits that both decided to open one branch: the later row is a conflict the contributor
+/// can reload past, not a store failure.
+#[tokio::test]
+async fn a_second_row_for_one_branch_is_a_conflict_not_a_failure() {
+    use synapse_server::authoring::application::{AuthoringError, EditRequestRepository};
+    use synapse_server::authoring::domain::{EditRequest, EditRequestId, ProposalLocation};
+    use synapse_server::authoring::infrastructure::PostgresEditRequests;
+
+    let Some(pool) = gated_pool().await else { return };
+    let editor = "it-double-submit";
+    clean(&pool, editor).await;
+    let store = PostgresEditRequests::new(pool.clone());
+    let row = || {
+        EditRequest::opened(
+            EditRequestId(uuid::Uuid::new_v4()),
+            editor.to_owned(),
+            ProposalLocation {
+                lesson_path: "book/intro".to_owned(),
+                file_path: "01-book/01-intro.md".to_owned(),
+                repo: "ani2fun/synapse-content".to_owned(),
+                branch: format!("edit/{editor}/book/intro"),
+            },
+            1,
+            chrono::Utc::now(),
+        )
+    };
+
+    store.save(&row()).await.unwrap();
+    let err = store.save(&row()).await.unwrap_err();
+    assert!(
+        matches!(&err, AuthoringError::SourceMoved(path) if path == "book/intro"),
+        "{err:?}"
+    );
+    clean(&pool, editor).await;
+}

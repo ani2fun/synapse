@@ -209,7 +209,18 @@ impl EditRequestRepository for PostgresEditRequests {
         .bind(request.updated_at())
         .execute(&self.pool)
         .await
-        .map_err(|e| store_failed(&e))?;
+        .map_err(|e| {
+            // Another submit recorded this branch first (another replica, past the service's
+            // turn). The contributor's text is on the branch either way, so this is a reload,
+            // not a failure.
+            if e.as_database_error()
+                .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
+            {
+                AuthoringError::SourceMoved(request.location().lesson_path.clone())
+            } else {
+                store_failed(&e)
+            }
+        })?;
         Ok(())
     }
 
