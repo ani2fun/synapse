@@ -12,6 +12,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use synapse_shared::execution::RunStatus;
 
+use crate::platform::storable;
 use crate::submission::application::{SubmissionError, SubmissionRepository};
 use crate::submission::domain::{FailedCase, Submission, SubmissionId, SubmissionState, SuiteOutcome};
 
@@ -38,9 +39,9 @@ impl SubmissionRepository for PostgresSubmissionRepository {
              values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(s.id.0)
-        .bind(s.lesson_path.join("/"))
+        .bind(storable::text(&s.lesson_path.join("/")).into_owned())
         .bind(&s.language)
-        .bind(&s.source)
+        .bind(storable::text(&s.source))
         .bind(&s.user_id)
         .bind(s.created_at)
         .bind(status)
@@ -86,14 +87,14 @@ impl SubmissionRepository for PostgresSubmissionRepository {
                     "select * from submissions where lesson_path = $1 and user_id = $2 \
                      order by created_at desc",
                 )
-                .bind(joined)
+                .bind(storable::text(&joined))
                 .bind(user)
                 .fetch_all(&self.pool)
                 .await
             }
             None => {
                 sqlx::query("select * from submissions where lesson_path = $1 order by created_at desc")
-                    .bind(joined)
+                    .bind(storable::text(&joined))
                     .fetch_all(&self.pool)
                     .await
             }
@@ -143,7 +144,9 @@ fn flatten(state: &SubmissionState) -> (&'static str, Option<serde_json::Value>,
         SubmissionState::Judging => ("judging", None, None),
         SubmissionState::Completed { outcome, at } => (
             "completed",
-            serde_json::to_value(OutcomeJson::from(outcome)).ok(),
+            serde_json::to_value(OutcomeJson::from(outcome))
+                .ok()
+                .map(storable::json),
             Some(*at),
         ),
     }

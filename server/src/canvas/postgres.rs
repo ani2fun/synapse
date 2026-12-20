@@ -9,6 +9,7 @@ use synapse_shared::canvas::{CanvasBodyDto, CanvasEntryDto};
 use uuid::Uuid;
 
 use crate::canvas::{CanvasError, CanvasStore};
+use crate::platform::storable;
 
 pub struct PostgresCanvasStore {
     pool: PgPool,
@@ -63,8 +64,8 @@ impl CanvasStore for PostgresCanvasStore {
         )
         .bind(Uuid::new_v4())
         .bind(user_id)
-        .bind(lesson_path)
-        .bind(encoded)
+        .bind(storable::text(lesson_path))
+        .bind(storable::json(encoded))
         .fetch_one(&self.pool)
         .await
         .map_err(|e| store_failed(&e))?;
@@ -77,7 +78,7 @@ impl CanvasStore for PostgresCanvasStore {
              order by created_at desc",
         )
         .bind(user_id)
-        .bind(lesson_path)
+        .bind(storable::text(lesson_path))
         .fetch_all(&self.pool)
         .await
         .map_err(|e| store_failed(&e))?;

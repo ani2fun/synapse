@@ -129,6 +129,46 @@ async fn the_state_adt_flattens_and_reassembles_through_jsonb() {
     assert_eq!(outcome, rejected, "JSONB reassembles the exact ADT");
 }
 
+/// A NUL cannot be stored in `text` or `jsonb`; a program that prints one, or code that holds one,
+/// is stored with U+FFFD in its place instead of failing the write.
+#[tokio::test]
+async fn a_nul_in_code_or_output_is_stored_as_the_replacement_character() {
+    let Some((pool, ns)) = scoped_pool("nul").await else {
+        return;
+    };
+    let repo = PostgresSubmissionRepository::new(pool);
+
+    let mut pending = submission_in(&ns, "nul", SubmissionState::Pending);
+    pending.source = "print('a\0b')".to_owned();
+    repo.save(&pending).await.unwrap();
+    let rejected = SuiteOutcome::Rejected {
+        passed: 0,
+        total: 1,
+        first_failure: FailedCase {
+            index: 0,
+            args: BTreeMap::new(),
+            expected: Some("ab".to_owned()),
+            stdout: "a\0b".to_owned(),
+            stderr: String::new(),
+            status: RunStatus::Accepted,
+        },
+    };
+    repo.update(&pending.completed(rejected, Utc::now()))
+        .await
+        .unwrap();
+
+    let stored = repo.get(pending.id).await.unwrap().unwrap();
+    assert_eq!(stored.source, "print('a\u{FFFD}b')");
+    let SubmissionState::Completed {
+        outcome: SuiteOutcome::Rejected { first_failure, .. },
+        ..
+    } = stored.state
+    else {
+        panic!("must complete as rejected")
+    };
+    assert_eq!(first_failure.stdout, "a\u{FFFD}b");
+}
+
 #[tokio::test]
 async fn listing_is_newest_first_and_narrows_by_user() {
     let Some((pool, ns)) = scoped_pool("listing").await else {
