@@ -9,6 +9,9 @@
 #   2. A crash of either half: the script exits too, with the crash's status, and
 #      reaps the other half. A half-alive container serves 502s forever.
 #
+# It also checks that the sidecar starts with its heap capped: the two halves share
+# one memory limit, and an uncapped Node can take the server down with it.
+#
 # Needs bash 5 (`wait -n`); macOS's /bin/bash is 3.2, so run it with Homebrew's.
 # Finishes in about five seconds.
 set -euo pipefail
@@ -24,12 +27,13 @@ stub() { # name, body
 }
 stub server 'trap "echo server-draining >> \$LOG; sleep 1; echo server-drained >> \$LOG; exit 0" TERM
 while :; do sleep 0.1; done'
-stub sidecar 'trap "echo sidecar-stopped >> \$LOG; exit 0" TERM
+stub sidecar 'echo "$*" > "$LOG.args"
+trap "echo sidecar-stopped >> \$LOG; exit 0" TERM
 while :; do sleep 0.1; done'
 stub crash 'sleep 0.5; echo server-crashed >> $LOG; exit 3'
 
 under_test() { # server stand-in
-  sed -e "s#node /app/web/server/entry.mjs#$WORK/sidecar#" \
+  sed -e "s#node \([^&]*\)/app/web/server/entry.mjs#$WORK/sidecar \1#" \
       -e "s#/app/synapse-server#$WORK/$1#g" dev-tools/start.sh > "$WORK/start.sh"
 }
 fail() { echo "✗ $1"; echo "  events: $(tr '\n' ' ' < "$LOG")"; exit 1; }
@@ -45,6 +49,9 @@ wait "$pid" || fail "a stop exits with $?, not 0"
 [[ "$(tr '\n' ' ' < "$LOG")" == "server-draining server-drained sidecar-stopped " ]] ||
   fail "a stop must drain the server, then stop the sidecar, then exit"
 echo "✓ a stop drains the server before the sidecar, and the script waits for both"
+[[ "$(cat "$LOG.args")" == "--max-old-space-size=96" ]] ||
+  fail "the sidecar must start with its heap capped, not with: $(cat "$LOG.args")"
+echo "✓ the sidecar starts with its heap capped"
 
 # ── 2. a crash ends the container ────────────────────────────────────────────
 : > "$LOG"
