@@ -81,3 +81,47 @@ fn a_main_inside_a_class_is_not_compact_however_it_is_indented() {
     assert!(rewritten.contains("class Main"));
     assert!(rewritten.contains("new Main()"));
 }
+
+// ── literals and comments are not code ───────────────────────────────────────
+
+#[test]
+fn the_class_name_inside_a_string_or_a_comment_is_left_as_written() {
+    let source = "// Solution: two pointers\nclass Solution {\n  /* Solution runs in O(n) */\n  String name = \"Solution\";\n  char c = 'S';\n  public static void main(String[] a) { System.out.println(new Solution().name); }\n}";
+    let rewritten = effective_source(Language::Java, source);
+    assert!(rewritten.contains("class Main {"));
+    assert!(rewritten.contains("new Main().name"));
+    assert!(rewritten.contains("// Solution: two pointers"));
+    assert!(rewritten.contains("/* Solution runs in O(n) */"));
+    assert!(rewritten.contains("String name = \"Solution\";"));
+}
+
+#[test]
+fn a_text_block_and_an_escaped_quote_are_left_as_written() {
+    let source = "class Solution {\n  String a = \"say \\\"Solution\\\"\";\n  String b = \"\"\"\n    Solution \\\"\"\" still\n    \"\"\";\n  Solution self;\n}";
+    let rewritten = effective_source(Language::Java, source);
+    assert!(rewritten.contains("String a = \"say \\\"Solution\\\"\";"));
+    assert!(rewritten.contains("    Solution \\\"\"\" still\n"));
+    assert!(rewritten.contains("  Main self;"));
+}
+
+#[test]
+fn a_main_mentioned_in_a_comment_does_not_stop_the_rename() {
+    let source = "// unlike class Main, this one is a Solution\nclass Solution { public static void main(String[] a) { } }";
+    let rewritten = effective_source(Language::Java, source);
+    assert!(rewritten.contains("class Main {"), "{rewritten}");
+    assert!(rewritten.contains("// unlike class Main, this one is a Solution"));
+}
+
+#[test]
+fn a_brace_inside_a_string_does_not_make_a_class_look_compact() {
+    let source = "class Solution {\n  String close = \"}\";\n  public static void main(String[] a) { }\n}";
+    let rewritten = effective_source(Language::Java, source);
+    assert!(rewritten.contains("class Main {"), "{rewritten}");
+}
+
+#[test]
+fn text_outside_ascii_in_a_comment_survives_whole() {
+    let source = "// Lösung — erklärt\nclass Solution { }";
+    let rewritten = effective_source(Language::Java, source);
+    assert_eq!(rewritten, "// Lösung — erklärt\nclass Main { }");
+}
