@@ -273,13 +273,14 @@ const LOCAL_KEYS = [
  *  only signs out afterwards — so the handle needed for the per-account sweep is still readable. */
 function clearReaderStorage(): void {
   for (const key of LOCAL_KEYS) storage.remove(key);
-  // The codebench's drafts are keyed per account, so their real key names are minted at runtime
+  // These drafts are keyed per account, so their real key names are minted at runtime
   // and cannot sit in the list above.
   if (state.kind === "authed") {
     storage.removeByPrefix(`${storage.CODEBENCH_DRAFT_PREFIX}${state.me.username}:`);
     storage.removeByPrefix(`${storage.CANVAS_DRAFT_PREFIX}${state.me.username}:`);
     storage.removeByPrefix(`${storage.TESTS_DRAFT_PREFIX}${state.me.username}:`);
     storage.removeByPrefix(`${storage.PROBLEM_NOTES_PREFIX}${state.me.username}:`);
+    storage.removeByPrefix(`${storage.CONTENT_DRAFT_PREFIX}${state.me.username}:`);
   }
 }
 
