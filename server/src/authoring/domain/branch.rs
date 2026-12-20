@@ -30,7 +30,7 @@ const PAGE_FALLBACK: &str = "lesson";
 
 /// `edit/<username>/<lesson-path>` for the first attempt, `…-2`, `…-3` after.
 pub fn branch_for(username: &str, lesson_path: &str, attempt: u32) -> String {
-    let owner = truncate(&sanitise_segment(username, OWNER_FALLBACK), MAX_OWNER_LEN);
+    let owner = owner_segment(username);
     let page = sanitise_path(lesson_path);
     let suffix = if attempt <= 1 {
         String::new()
@@ -69,6 +69,20 @@ pub fn is_valid_ref(name: &str) -> bool {
         && name
             .split('/')
             .all(|part| !part.is_empty() && !part.starts_with('.'))
+}
+
+/// The username as a ref segment. A name that sanitising or truncation changed gains a digest of
+/// the whole name: `jane.doe` and `jane-doe` would otherwise share `jane-doe`, and one contributor's
+/// commit would land on the other's branch.
+fn owner_segment(username: &str) -> String {
+    let lowered = username.to_lowercase();
+    let clean = sanitise_segment(&lowered, OWNER_FALLBACK);
+    if clean == lowered && clean.len() <= MAX_OWNER_LEN {
+        return clean;
+    }
+    let digest = &fingerprint(&lowered)[..8];
+    let room = MAX_OWNER_LEN - digest.len() - 1;
+    format!("{}-{digest}", truncate(&clean, room))
 }
 
 /// Lowercase; `a-z`, `0-9`, `-` and `_` survive; every other run collapses to a single `-`; the

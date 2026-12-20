@@ -48,21 +48,34 @@ fn the_same_inputs_always_derive_the_same_branch() {
 
 #[test]
 fn usernames_are_lowercased_and_stripped_to_ref_safe_characters() {
+    let ada = branch_for("Ada.Lovelace", "book/one", 1);
+    assert!(ada.starts_with("edit/ada-lovelace-"), "{ada}");
+    assert!(ada.ends_with("/book/one"), "{ada}");
+    let grace = branch_for("grace@navy.mil", "book/one", 1);
+    assert!(grace.starts_with("edit/grace-navy-mil-"), "{grace}");
+    assert_eq!(branch_for("keep_this", "book/one", 1), "edit/keep_this/book/one");
     assert_eq!(
-        branch_for("Ada.Lovelace", "book/one", 1),
+        branch_for("ada-lovelace", "book/one", 1),
         "edit/ada-lovelace/book/one"
     );
-    assert_eq!(
-        branch_for("grace@navy.mil", "book/one", 1),
-        "edit/grace-navy-mil/book/one"
-    );
-    assert_eq!(branch_for("keep_this", "book/one", 1), "edit/keep_this/book/one");
+}
+
+#[test]
+fn names_that_differ_only_in_characters_a_ref_cannot_hold_get_their_own_branches() {
+    let names = ["jane-doe", "jane.doe", "jane--doe", "Jane@Doe", "-jane-doe-"];
+    let branches: std::collections::HashSet<String> =
+        names.iter().map(|name| branch_for(name, "book/one", 1)).collect();
+    assert_eq!(branches.len(), names.len(), "{branches:?}");
+    assert!(branches.iter().all(|branch| is_valid_ref(branch)), "{branches:?}");
 }
 
 #[test]
 fn a_username_with_nothing_usable_falls_back_rather_than_producing_an_empty_segment() {
-    assert_eq!(branch_for("!!!", "book/one", 1), "edit/contributor/book/one");
-    assert_eq!(branch_for("", "book/one", 1), "edit/contributor/book/one");
+    let bangs = branch_for("!!!", "book/one", 1);
+    let empty = branch_for("", "book/one", 1);
+    assert!(bangs.starts_with("edit/contributor-"), "{bangs}");
+    assert!(empty.starts_with("edit/contributor-"), "{empty}");
+    assert_ne!(bangs, empty);
 }
 
 #[test]
@@ -131,6 +144,11 @@ fn an_absurdly_long_username_cannot_starve_the_page_path() {
     let branch = branch_for(&"a".repeat(500), REAL_PAGE, 1);
     assert!(is_valid_ref(&branch), "{branch}");
     assert!(branch.contains("thinking-in-tradeoffs"));
+    assert_ne!(
+        branch,
+        branch_for(&"a".repeat(501), REAL_PAGE, 1),
+        "two names cut to the same length still differ"
+    );
 }
 
 // ── the validator itself ─────────────────────────────────────────────────────
