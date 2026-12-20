@@ -28,6 +28,7 @@ impl ContentRepository for FakeContent {
             book_meta: None,
             category_meta: None,
             children: self.tree.clone(),
+            unreadable: Vec::new(),
         }])
     }
     async fn read_lesson(&self, _source_id: &str, path: &str) -> Result<String, ContentError> {

@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 
 use crate::catalog::application::{ContentError, ContentRepository};
 use crate::catalog::domain::content_tree::{
-    BookMeta, CategoryMeta, ContentEntry, PRIMARY_SOURCE_ID, SourceTree,
+    BookMeta, CategoryMeta, ContentEntry, PRIMARY_SOURCE_ID, SourceTree, Unreadable,
 };
 use crate::catalog::domain::lesson::BookVersion;
 use crate::catalog::infrastructure::commit_sha::{commit_of, read_commit_sha};
@@ -137,12 +137,18 @@ impl ContentRepository for FileSystemContentRepository {
         .await
     }
 
+    /// A satellite whose root cannot be listed is served empty and named; the primary's is an
+    /// error, which keeps the catalog on its last good snapshot rather than an empty library.
     async fn load_sources(&self) -> Result<Vec<SourceTree>, ContentError> {
         let sources = self.sources.snapshot();
         run_blocking(move || {
             let mut trees = Vec::with_capacity(sources.len());
-            for source in sources {
-                trees.push(load_source(&source)?);
+            for (index, source) in sources.iter().enumerate() {
+                match load_source(source) {
+                    Ok(tree) => trees.push(tree),
+                    Err(error) if index == 0 => return Err(error),
+                    Err(error) => trees.push(unreadable_source(source, &error)),
+                }
             }
             Ok(trees)
         })
@@ -172,53 +178,84 @@ impl ContentRepository for FileSystemContentRepository {
 
 /// A missing root is an EMPTY source, not an error: a satellite whose fetch has not landed yet
 /// must not take the whole catalog down with it.
+///
+/// Below the root nothing fails the load: a file that is not UTF-8 or a directory that cannot be
+/// listed is left out and recorded in `unreadable`, and the walk names it in a warning.
 fn load_source(source: &SourceRoot) -> Result<SourceTree, ContentError> {
     let mut tree = SourceTree {
         id: source.id.clone(),
         book_meta: read_json(&source.root.join("book.json")),
         category_meta: read_json(&source.root.join("category.json")),
         children: Vec::new(),
+        unreadable: Vec::new(),
     };
     if !source.root.is_dir() {
         return Ok(tree);
     }
-    for path in list_children(&source.root)? {
-        if is_content_dir(&path) {
-            tree.children.push(load_dir(&path)?);
-        } else if is_markdown(&path) {
-            // Root-level markdown matters when the root IS a book: `index.md` is that book's
-            // opening lesson. A collection root ignores loose files, so carrying them costs it
-            // nothing — the walker decides, not the adapter.
-            let content = fs::read_to_string(&path).map_err(|e| ContentError::Io(e.to_string()))?;
-            tree.children.push(ContentEntry::File {
-                name: file_name(&path),
-                content,
-            });
-        }
-    }
+    // Root-level markdown matters when the root IS a book: `index.md` is that book's opening
+    // lesson. A collection root ignores loose files, so carrying them costs it nothing — the
+    // walker decides, not the adapter.
+    tree.children = load_children(&source.root, &source.root, &mut tree.unreadable)?;
     Ok(tree)
 }
 
-fn load_dir(dir: &Path) -> Result<ContentEntry, ContentError> {
-    let name = file_name(dir);
+/// The content under `dir`. Fails only when `dir` itself cannot be listed; anything unreadable
+/// below it is recorded against `root` and skipped.
+fn load_children(
+    root: &Path,
+    dir: &Path,
+    unreadable: &mut Vec<Unreadable>,
+) -> Result<Vec<ContentEntry>, ContentError> {
     let mut children = Vec::new();
     for path in list_children(dir)? {
         if is_content_dir(&path) {
-            children.push(load_dir(&path)?);
+            match load_children(root, &path, unreadable) {
+                Ok(entries) => children.push(ContentEntry::Dir {
+                    name: file_name(&path),
+                    book_meta: read_json::<BookMeta>(&path.join("book.json")),
+                    category_meta: read_json::<CategoryMeta>(&path.join("category.json")),
+                    children: entries,
+                }),
+                Err(error) => unreadable.push(Unreadable {
+                    path: relative(root, &path),
+                    reason: error.to_string(),
+                }),
+            }
         } else if is_markdown(&path) {
-            let content = fs::read_to_string(&path).map_err(|e| ContentError::Io(e.to_string()))?;
-            children.push(ContentEntry::File {
-                name: file_name(&path),
-                content,
-            });
+            match fs::read_to_string(&path) {
+                Ok(content) => children.push(ContentEntry::File {
+                    name: file_name(&path),
+                    content,
+                }),
+                Err(error) => unreadable.push(Unreadable {
+                    path: relative(root, &path),
+                    reason: error.to_string(),
+                }),
+            }
         }
     }
-    Ok(ContentEntry::Dir {
-        name,
-        book_meta: read_json::<BookMeta>(&dir.join("book.json")),
-        category_meta: read_json::<CategoryMeta>(&dir.join("category.json")),
-        children,
-    })
+    Ok(children)
+}
+
+/// A satellite whose root could not be listed: no content, and the reason on record.
+fn unreadable_source(source: &SourceRoot, error: &ContentError) -> SourceTree {
+    SourceTree {
+        id: source.id.clone(),
+        book_meta: None,
+        category_meta: None,
+        children: Vec::new(),
+        unreadable: vec![Unreadable {
+            path: ".".to_owned(),
+            reason: error.to_string(),
+        }],
+    }
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Sorted for determinism (the walker re-sorts by its own rules anyway).

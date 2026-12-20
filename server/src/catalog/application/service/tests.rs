@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::Semaphore;
@@ -29,6 +29,8 @@ struct StubRepo {
     /// watch what the readers arriving during it actually do. Without it the stub returns so fast
     /// that a "concurrent" test would pass whether or not anything is single-flighted.
     gate: Option<Arc<Semaphore>>,
+    /// When set, `load_sources` fails, as a checkout that cannot be read does.
+    broken: AtomicBool,
 }
 
 impl StubRepo {
@@ -47,11 +49,15 @@ impl ContentRepository for StubRepo {
         if let Some(gate) = &self.gate {
             gate.acquire().await.expect("gate closed").forget();
         }
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(ContentError::Io("the checkout cannot be read".to_owned()));
+        }
         Ok(vec![SourceTree {
             id: PRIMARY_SOURCE_ID.to_owned(),
             book_meta: None,
             category_meta: None,
             children: self.tree.clone(),
+            unreadable: Vec::new(),
         }])
     }
 
@@ -178,6 +184,38 @@ async fn index_rebuilds_only_when_the_version_moves() {
     assert_eq!(service.repo.loads.load(Ordering::SeqCst), 1);
     service.repo.bump_version("v2");
     service.index(&Viewer::Anonymous).await.unwrap();
+    assert_eq!(service.repo.loads.load(Ordering::SeqCst), 2);
+}
+
+/// A version that fails to build leaves readers on the last good catalog, and is walked once,
+/// not once per request.
+#[tokio::test]
+async fn a_failed_rebuild_keeps_the_last_good_catalog_and_is_walked_once() {
+    let service = CatalogService::new(fixture());
+    service.index(&Viewer::Anonymous).await.unwrap();
+    service.repo.broken.store(true, Ordering::SeqCst);
+    service.repo.bump_version("v2");
+
+    for _ in 0..3 {
+        let index = service.index(&Viewer::Anonymous).await.unwrap();
+        assert_eq!(index.entries[0].slug(), "learn");
+    }
+    assert_eq!(service.repo.loads.load(Ordering::SeqCst), 2);
+}
+
+/// With nothing to fall back on the failure is the answer — and it is retried after a minute,
+/// because a failure can be passing.
+#[tokio::test(start_paused = true)]
+async fn a_failed_version_is_walked_again_after_a_minute() {
+    let service = CatalogService::new(fixture());
+    service.repo.broken.store(true, Ordering::SeqCst);
+    assert!(service.index(&Viewer::Anonymous).await.is_err());
+    assert!(service.index(&Viewer::Anonymous).await.is_err());
+    assert_eq!(service.repo.loads.load(Ordering::SeqCst), 1);
+
+    service.repo.broken.store(false, Ordering::SeqCst);
+    tokio::time::advance(RETRY_FAILED).await;
+    assert!(service.index(&Viewer::Anonymous).await.is_ok());
     assert_eq!(service.repo.loads.load(Ordering::SeqCst), 2);
 }
 

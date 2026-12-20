@@ -141,6 +141,16 @@ fn interior_order(name: &str) -> i32 {
 /// `merge` grafts it into its configured grouping.
 pub fn walk_source(source: &SourceTree) -> Result<WalkResult, SynapseContentError> {
     let mut state = WalkState::new(&source.id);
+    state.warnings.extend(
+        source
+            .unreadable
+            .iter()
+            .map(|unreadable| CatalogWarning::Unreadable {
+                source_id: source.id.clone(),
+                path: unreadable.path.clone(),
+                reason: unreadable.reason.clone(),
+            }),
+    );
     let entries = match &source.book_meta {
         Some(meta) => vec![CatalogEntry::Book(build_book(
             None,
@@ -172,6 +182,7 @@ pub fn walk(roots: &[ContentEntry]) -> Result<WalkResult, SynapseContentError> {
         book_meta: None,
         category_meta: None,
         children: roots.to_vec(),
+        unreadable: Vec::new(),
     })
 }
 

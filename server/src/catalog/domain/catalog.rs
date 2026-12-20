@@ -170,6 +170,16 @@ pub enum CatalogWarning {
     /// `_`- and `.`-prefixed directories and the reserved aux dirs are excluded on purpose and
     /// do not warn.
     DirectorySkipped { source_id: String, path: String },
+    /// A file or directory the adapter could not read — a markdown file that is not UTF-8, most
+    /// often. It is absent from the library; the rest of its source is served.
+    Unreadable {
+        source_id: String,
+        path: String,
+        reason: String,
+    },
+    /// A satellite whose walk failed — two lessons with one slug, chapters nested too deep. The
+    /// whole source is absent until it is fixed; every other source is served as before.
+    SourceSkipped { source_id: String, error: String },
 }
 
 #[cfg(test)]

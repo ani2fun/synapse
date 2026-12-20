@@ -224,7 +224,8 @@ pub struct ContentReaderDto {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogWarningDto {
-    /// `duplicateBookSlug` · `categoryRedeclared` · `bookSourceWithoutSlug` · `directorySkipped`.
+    /// `duplicateBookSlug` · `categoryRedeclared` · `bookSourceWithoutSlug` · `directorySkipped` ·
+    /// `unreadable` · `sourceSkipped`.
     pub kind: String,
     /// The book or category slug at issue; absent when the warning is about a source itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -21,6 +21,18 @@ pub struct SourceTree {
     pub book_meta: Option<BookMeta>,
     pub category_meta: Option<CategoryMeta>,
     pub children: Vec<ContentEntry>,
+    /// What the adapter found under this source and could not read: a markdown file that is not
+    /// UTF-8, a directory it could not list, or the root itself. Each is absent from `children`
+    /// and named in a warning; the rest of the source is served.
+    pub unreadable: Vec<Unreadable>,
+}
+
+/// One thing under a source the adapter could not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    /// Relative to the source's root; `.` is the root itself.
+    pub path: String,
+    pub reason: String,
 }
 
 /// One entry of the raw content tree.
