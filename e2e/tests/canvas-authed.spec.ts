@@ -98,4 +98,38 @@ test.describe("signed-in design canvas — save, read back, delete", () => {
     await page.locator(".pcanvas__seg-btn", { hasText: "Saved" }).click();
     await expect(page.locator(".pcanvas__table tbody tr", { hasText: marker })).toHaveCount(0);
   });
+
+  // The session is restored a moment after the pane mounts, so the pane first knows nobody. It must
+  // not take that for "signed out" and save what it then shows over the account's draft.
+  test("a draft outlives a reload and a switched tab", async ({ page }) => {
+    const marker = `e2e draft ${Date.now()}`;
+    const field = page.locator('.pcanvas__field[aria-label="Problem"]');
+    const stored = () =>
+      page.evaluate((key) => window.localStorage.getItem(key) ?? "", `canvas-draft:${USER}:${PROBLEM.replace(/^\/synapse\//, "")}`);
+
+    await page.goto("/");
+    await page.locator(".account-chip__signin").click();
+    await page.locator("#username").fill(USER);
+    await page.locator("#password").fill(PASS);
+    await page.locator("#kc-login").click();
+    await expect(page.locator(".account-chip__user")).toHaveText(`@${USER}`, { timeout: 30_000 });
+
+    await page.goto(PROBLEM);
+    await page.locator(".pwb__rtab--think").click();
+    await field.fill(marker);
+    await expect.poll(stored).toContain(marker);
+
+    await page.reload();
+    await expect(page.locator(".account-chip__user")).toHaveText(`@${USER}`, { timeout: 30_000 });
+    // Leaving the tab is when the pane writes whatever it holds.
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    expect(await stored()).toContain(marker);
+    await expect(field).toHaveValue(marker);
+
+    await page.reload();
+    await expect(field).toHaveValue(marker);
+
+    await page.locator(".pcanvas__btn", { hasText: "Clear" }).click();
+    expect(await stored()).toBe("");
+  });
 });

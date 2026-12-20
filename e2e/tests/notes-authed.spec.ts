@@ -146,4 +146,32 @@ test.describe("signed-in notes — write, sync, read back elsewhere", () => {
     await expect(field).toHaveValue("");
     await expect(page.locator(".pnotes__status")).toHaveText("Syncs to your account");
   });
+
+  // Typing can start before the session is restored. Those words are the account's too, not the
+  // signed-out reader's: under the wrong key they vanish from view a second later.
+  test("what is typed right after a reload belongs to the account", async ({ page }) => {
+    const marker = `e2e early ${Date.now()}`;
+    const field = page.locator(".pnotes__field");
+    await page.goto("/");
+    await page.locator(".account-chip__signin").click();
+    await page.locator("#username").fill(USER);
+    await page.locator("#password").fill(PASS);
+    await page.locator("#kc-login").click();
+    await expect(page.locator(".account-chip__user")).toHaveText(`@${USER}`, { timeout: 30_000 });
+
+    await page.goto(PROBLEM);
+    await openNotes(page);
+    await page.reload();
+    await openNotes(page);
+    await field.fill(marker); // as soon as the field accepts it, whoever is known to be reading
+    await expectSynced(page, marker);
+    await expect(field).toHaveValue(marker);
+    const anonymous = await page.evaluate(() =>
+      Object.keys(window.localStorage).filter((key) => key.startsWith("problem-notes:@anon:")),
+    );
+    expect(anonymous).toEqual([]);
+
+    await field.fill("");
+    await expectSynced(page, "");
+  });
 });

@@ -23,6 +23,7 @@ import { fnv1a } from "../../lib/hash";
 import type { TestCase, TestSpec } from "../../lib/execution/judge";
 import * as log from "../../lib/log";
 import * as storage from "../../lib/storage";
+import type { DraftPlace } from "./ownedDraft";
 
 /** The anonymous namespace. Deliberately a name no Keycloak handle can be, so an anonymous draft
  *  and a signed-in one never collide. */
@@ -125,4 +126,13 @@ export function save(key: string, cases: TestCase[], activeCase: number, authore
 
 export function clear(key: string): void {
   storage.remove(key);
+}
+
+/** The three verbs above as `OwnedDraft` asks for them, for one authored suite. */
+export function placeFor(authored: string): DraftPlace<RestoredDraft> {
+  return {
+    load: (key) => load(key, authored),
+    save: (key, draft) => save(key, draft.cases, draft.activeCase, authored),
+    clear,
+  };
 }

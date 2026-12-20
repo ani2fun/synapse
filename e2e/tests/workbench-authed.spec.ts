@@ -56,4 +56,37 @@ test.describe("signed-in workbench — editable without an Edit step", () => {
     await expect(lines).not.toContainText("# e2e typed here");
     await expect(reset).toBeDisabled();
   });
+
+  test("a test case of the reader's own outlives a reload and a switched tab", async ({ page }) => {
+    await page.goto("/");
+    await page.locator(".account-chip__signin").click();
+    await page.locator("#username").fill(USER);
+    await page.locator("#password").fill(PASS);
+    await page.locator("#kc-login").click();
+    await expect(page.locator(".account-chip__user")).toHaveText(`@${USER}`, { timeout: 30_000 });
+
+    const cases = page.locator(".pwb__right .wb__chip:not(.wb__chip--add)");
+    const input = page.locator(".pwb__right .wb__input").first();
+    const openCode = async () => {
+      await page.locator(".pwb__rtab--code").click();
+      await expect(input).toBeVisible();
+    };
+    await page.goto(PROBLEM);
+    await expect(page.locator(".pcanvas")).toBeVisible();
+    await openCode();
+    const authored = await cases.count();
+    await page.locator(".pwb__right .wb__chip--add").click();
+    await input.fill("4242");
+    await expect(cases).toHaveCount(authored + 1);
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+
+    for (let visit = 0; visit < 2; visit += 1) {
+      await page.reload();
+      await expect(page.locator(".account-chip__user")).toHaveText(`@${USER}`, { timeout: 30_000 });
+      await openCode();
+      await expect(cases).toHaveCount(authored + 1);
+      await expect(input).toHaveValue("4242");
+      await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    }
+  });
 });
