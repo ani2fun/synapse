@@ -525,3 +525,50 @@ async fn a_double_submit_revises_the_proposal_the_first_one_opened() {
     assert!(one.reused != two.reused, "one opened it, the other revised it");
     assert_eq!(h.repo.all().len(), 1, "one change request");
 }
+
+// ── a repository that is no longer configured ─────────────────────────────────
+
+#[tokio::test]
+async fn a_proposal_in_a_repository_no_longer_configured_is_settled_and_a_new_one_opened() {
+    use crate::authoring::domain::{EditRequest, EditRequestId, ProposalLocation, PullRequestRef};
+
+    let h = harness();
+    let at = chrono::Utc::now();
+    let retired = EditRequest::opened(
+        EditRequestId(uuid::Uuid::new_v4()),
+        "ani2fun".to_owned(),
+        ProposalLocation {
+            lesson_path: PAGE.to_owned(),
+            file_path: "old/intro.md".to_owned(),
+            repo: "ani2fun/retired-books".to_owned(),
+            branch: format!("edit/ani2fun/{PAGE}"),
+        },
+        1,
+        at,
+    )
+    .with_pull_request(
+        PullRequestRef {
+            number: 7,
+            url: "https://forge.test/pull/7".to_owned(),
+        },
+        at,
+    );
+    h.repo.save(&retired).await.unwrap();
+
+    let proposal = h
+        .service
+        .propose(Some(&ani2fun()), &page(), EDITED, &base(), None)
+        .await
+        .unwrap();
+
+    assert!(!proposal.reused);
+    assert_eq!(proposal.request.location().repo, "ani2fun/synapse-content");
+    assert_eq!(proposal.request.attempt(), 2);
+    let old = h
+        .repo
+        .all()
+        .into_iter()
+        .find(|row| row.location().repo == "ani2fun/retired-books")
+        .unwrap();
+    assert_eq!(old.state(), EditRequestState::Closed);
+}
