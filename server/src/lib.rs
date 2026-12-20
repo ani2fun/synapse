@@ -133,7 +133,7 @@ fn file_routes(
         audiences.clone(),
         Arc::clone(identity),
     );
-    let simulators = platform::simulator_routes::SimulatorRoutes::mounted(mounted.clone());
+    let simulators = platform::simulator_routes::SimulatorRoutes::mounted(mounted.clone(), audiences.clone());
     let content_assets = platform::content_asset_routes::ContentAssetRoutes::mounted(
         Arc::clone(catalog),
         mounted,

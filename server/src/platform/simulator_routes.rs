@@ -18,6 +18,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
+use crate::catalog::application::Audiences;
 use crate::catalog::infrastructure::MountedSources;
 
 const HTML_CACHE: &str = "public, max-age=60";
@@ -28,20 +29,24 @@ const ASSET_CACHE: &str = "public, max-age=3600";
 /// Holds the LIVE mounted set (republished by the sync loop), so a satellite registered at
 /// runtime serves its simulators without a redeploy — there is no single-checkout constructor,
 /// because a frozen boot-time set is exactly the bug that keeps satellite content unserved.
+///
+/// A PRIVATE source is never probed. A frame carries no bearer, so there is nobody to check here;
+/// such a book keeps its widgets in `_assets/_simulators/`, which is gated (ADR-RS012).
 #[derive(Clone)]
 pub struct SimulatorRoutes {
     sources: MountedSources,
+    audiences: Audiences,
 }
 
 impl SimulatorRoutes {
-    pub fn mounted(sources: MountedSources) -> Self {
-        Self { sources }
+    pub fn mounted(sources: MountedSources, audiences: Audiences) -> Self {
+        Self { sources, audiences }
     }
 
     pub fn routes(&self) -> Router {
         Router::new()
             .route("/simulators/{*rest}", get(simulator))
-            .with_state(self.sources.clone())
+            .with_state(self.clone())
     }
 }
 
@@ -53,13 +58,14 @@ enum Resolved {
 }
 
 async fn simulator(
-    state: axum::extract::State<MountedSources>,
+    state: axum::extract::State<SimulatorRoutes>,
     axum::extract::Path(rest): axum::extract::Path<String>,
 ) -> Response {
     let roots: Vec<PathBuf> = state
-        .0
+        .sources
         .snapshot()
         .into_iter()
+        .filter(|source| !state.audiences.of(&source.id).is_private())
         .map(|source| source.root.join("_simulators"))
         .collect();
     let resolved = {

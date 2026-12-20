@@ -58,6 +58,7 @@ already run script in the page.
 
 ## Consequences
 
+- Private sources are not probed (RS012): their widgets live in `_assets/_simulators/`.
 - Publishing a simulator is a content push; the app deploys nothing.
 - A satellite's simulators exist at the same URL whether the book lives in the spine or its own
   repository — cutovers stay safe under first-source-wins.

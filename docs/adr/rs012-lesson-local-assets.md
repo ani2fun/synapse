@@ -68,6 +68,9 @@ there is no lesson to resolve against, and the card says so.
 
 ## Consequences
 
+- **`/simulators` serves public sources only** (2026-12-20). A private source's root `_simulators/`
+  is a 404 for everyone: a frame carries no bearer, so that route has nobody to check. A private
+  book keeps its widgets in `_assets/_simulators/`.
 - A lesson, its figure sources and its widgets sit in one folder, and there is no build step
   between them.
 - A private book's widgets are exactly as private as its prose.
