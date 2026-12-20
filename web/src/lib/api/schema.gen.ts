@@ -612,9 +612,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Readiness check — 200 when the backing store answers, 503 when it does not, so the
-         *     orchestrator stops routing traffic to an instance that cannot serve it. The failure reason
-         *     goes to the log ONLY; the body stays generic because store errors name hosts and usernames.
+         * Readiness check — 200 whenever the server answers, with the database's state in the body
+         *     (RS014). A database outage costs submissions, progress and notes, but every lesson still
+         *     reads from disk: taking the only instance out of rotation for it would turn that into a 404
+         *     on every page. The failure reason goes to the log ONLY; store errors name hosts and users.
          */
         get: operations["getReady"];
         put?: never;
@@ -1306,6 +1307,23 @@ export interface components {
             source: string;
             /** @description The contributor's own words — becomes the commit message body and the pull-request body. */
             summary?: string | null;
+        };
+        /**
+         * @description Readiness: whether this instance takes traffic, and the state of the database it can live
+         *     without for a while (RS014).
+         */
+        Readiness: {
+            /**
+             * @description `up` or `down`.
+             * @example up
+             */
+            database: string;
+            /**
+             * @description `ready` while the database answers, `degraded` while it does not. Either way the
+             *     instance stays in rotation: reading needs no database.
+             * @example ready
+             */
+            status: string;
         };
         /**
          * @description Register or re-register a repository. Keyed server-side on the id derived from `repo`, so
@@ -3335,22 +3353,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Ready to serve */
+            /** @description In rotation; `degraded` while the database is unreachable */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HealthStatus"];
-                };
-            };
-            /** @description A backing store is unreachable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HealthStatus"];
+                    "application/json": components["schemas"]["Readiness"];
                 };
             };
         };

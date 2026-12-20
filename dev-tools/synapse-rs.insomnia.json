@@ -40,7 +40,7 @@
       "_type": "request",
       "parentId": "fld_platform",
       "name": "GET /api/ready",
-      "description": "Readiness check — 200 {\"status\":\"ready\"} when Postgres answers, 503 {\"status\":\"not ready\"} when it does not, so the orchestrator stops routing traffic here. The failure reason is logged, never returned (store errors name hosts and users). Wire readinessProbe here. (step 41)",
+      "description": "Readiness check — always 200 while the server answers: {\"status\":\"ready\",\"database\":\"up\"}, or {\"status\":\"degraded\",\"database\":\"down\"} while Postgres does not answer, because lessons still read from disk (RS014). The failure reason is logged, never returned (store errors name hosts and users). Wire readinessProbe here. (step 41)",
       "method": "GET",
       "url": "{{ _.base_url }}/api/ready"
     },

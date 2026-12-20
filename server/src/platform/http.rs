@@ -9,7 +9,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use synapse_shared::api::HealthStatus;
+use synapse_shared::api::{HealthStatus, Readiness};
 
 use crate::platform::health::{self, ReadinessProbe};
 
@@ -35,37 +35,30 @@ pub(crate) async fn get_health() -> Json<HealthStatus> {
     Json(health::status())
 }
 
-/// Readiness check — 200 when the backing store answers, 503 when it does not, so the
-/// orchestrator stops routing traffic to an instance that cannot serve it. The failure reason
-/// goes to the log ONLY; the body stays generic because store errors name hosts and usernames.
+/// Readiness check — 200 whenever the server answers, with the database's state in the body
+/// (RS014). A database outage costs submissions, progress and notes, but every lesson still
+/// reads from disk: taking the only instance out of rotation for it would turn that into a 404
+/// on every page. The failure reason goes to the log ONLY; store errors name hosts and users.
 #[utoipa::path(
     get,
     path = "/api/ready",
     operation_id = "getReady",
-    responses(
-        (status = 200, description = "Ready to serve", body = HealthStatus),
-        (status = 503, description = "A backing store is unreachable", body = HealthStatus),
-    )
+    responses((status = 200, description = "In rotation; `degraded` while the database is unreachable", body = Readiness))
 )]
-pub(crate) async fn get_ready(
-    State(probe): State<Arc<dyn ReadinessProbe>>,
-) -> (StatusCode, Json<HealthStatus>) {
+pub(crate) async fn get_ready(State(probe): State<Arc<dyn ReadinessProbe>>) -> (StatusCode, Json<Readiness>) {
     tracing::debug!("GET /api/ready");
-    match probe.ping().await {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(HealthStatus {
-                status: "ready".to_owned(),
-            }),
-        ),
+    let (status, database) = match probe.ping().await {
+        Ok(()) => ("ready", "up"),
         Err(detail) => {
-            tracing::warn!(%detail, "readiness: the backing store did not answer");
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(HealthStatus {
-                    status: "not ready".to_owned(),
-                }),
-            )
+            tracing::warn!(%detail, "readiness: the database did not answer — serving what needs none");
+            ("degraded", "down")
         }
-    }
+    };
+    (
+        StatusCode::OK,
+        Json(Readiness {
+            status: status.to_owned(),
+            database: database.to_owned(),
+        }),
+    )
 }
