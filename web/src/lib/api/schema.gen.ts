@@ -3484,8 +3484,17 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
-            /** @description Over the submission budget */
+            /** @description Over the submission budget, or two already being judged */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The sandbox queue is full */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -275,3 +275,42 @@ async fn a_forged_cloudflare_header_from_outside_cloudflare_is_ignored() {
     let status = submit_via_cloudflare(app, "198.51.100.4", "10.0.0.9").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
+
+// ── the sandbox queue ──
+
+/// A submission runs every case of its suite in the sandbox, so it waits in the queue runs wait
+/// in: a caller with two places held is refused a third.
+#[tokio::test]
+async fn a_submission_takes_a_place_in_the_sandbox_queue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let issuer = common::stub_realm().await;
+    let mut deps = common::deps_with(tmp.path(), "http://127.0.0.1:9", None, &issuer);
+    let admission = Arc::new(Admission::new(2, 6));
+    deps.admission = Arc::clone(&admission);
+    let app = synapse_server::app(deps);
+    let ada = common::mint(&issuer, "ada");
+    let submit = || {
+        Request::builder()
+            .method("POST")
+            .uri("/api/submissions")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {ada}"))
+            .body(Body::from(
+                r#"{"path":["no","such"],"language":"python","source":"print(1)"}"#,
+            ))
+            .unwrap()
+    };
+
+    let one = admission.admit("auth:sub-ada").unwrap();
+    let _two = admission.admit("auth:sub-ada").unwrap();
+    let (status, json) = send(app.clone(), submit()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        json["detail"].as_str().unwrap_or_default().contains("submission"),
+        "{json}"
+    );
+
+    drop(one);
+    let (status, _) = send(app, submit()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "admitted; no such problem");
+}

@@ -262,7 +262,7 @@ fn path() -> Vec<String> {
 async fn a_lesson_without_a_suite_is_not_a_problem_and_stores_nothing() {
     let (svc, _) = service(None, vec![]);
     let err = svc
-        .submit(path(), "python".into(), "x".into(), None)
+        .submit(path(), "python".into(), "x".into(), None, ())
         .await
         .unwrap_err();
     assert!(matches!(err, SubmissionError::NotAProblem(_)));
@@ -273,12 +273,30 @@ async fn a_lesson_without_a_suite_is_not_a_problem_and_stores_nothing() {
 async fn submit_persists_pending_and_anonymous_and_returns_the_id() {
     let (svc, _) = service(Some(spec(&[Some("0")])), vec![ok_run("0")]);
     let id = svc
-        .submit(path(), "python".into(), "print(n)".into(), None)
+        .submit(path(), "python".into(), "print(n)".into(), None, ())
         .await
         .unwrap();
     let stored = svc.repo.get(id).await.unwrap().unwrap();
     assert_eq!(stored.user_id, None, "the anonymous seam");
     assert_eq!(stored.lesson_path, path());
+}
+
+#[tokio::test]
+async fn the_place_in_the_sandbox_queue_is_held_until_judging_ends() {
+    let (svc, _) = service(Some(spec(&[Some("0")])), vec![ok_run("0")]);
+    let (place, released) = tokio::sync::oneshot::channel::<()>();
+    let id = svc
+        .submit(path(), "python".into(), "print(n)".into(), None, place)
+        .await
+        .unwrap();
+
+    // The sender is dropped, never sent on: the receiver errs once the place is let go.
+    assert!(released.await.is_err());
+    let stored = svc.repo.get(id).await.unwrap().unwrap();
+    assert!(
+        stored.state.is_completed(),
+        "the place is let go only after the verdict is stored"
+    );
 }
 
 #[tokio::test]
@@ -506,7 +524,7 @@ async fn gating_off_lets_anyone_submit() {
         false,
     );
     assert!(
-        svc.submit(path(), "python".into(), "x".into(), None)
+        svc.submit(path(), "python".into(), "x".into(), None, ())
             .await
             .is_ok()
     );
@@ -515,7 +533,7 @@ async fn gating_off_lets_anyone_submit() {
         username: named("stranger"),
     };
     assert!(
-        svc.submit(path(), "python".into(), "x".into(), Some(stranger))
+        svc.submit(path(), "python".into(), "x".into(), Some(stranger), ())
             .await
             .is_ok()
     );
@@ -530,7 +548,7 @@ async fn gating_on_requires_sign_in_and_the_allowlist() {
         true,
     );
     let err = svc
-        .submit(path(), "python".into(), "x".into(), None)
+        .submit(path(), "python".into(), "x".into(), None, ())
         .await
         .unwrap_err();
     assert_eq!(err, SubmissionError::SubmitRequiresSignIn);
@@ -540,7 +558,7 @@ async fn gating_on_requires_sign_in_and_the_allowlist() {
         username: named("stranger"),
     };
     let err = svc
-        .submit(path(), "python".into(), "x".into(), Some(stranger))
+        .submit(path(), "python".into(), "x".into(), Some(stranger), ())
         .await
         .unwrap_err();
     assert_eq!(err, SubmissionError::NotAllowlisted("stranger".into()));
@@ -554,7 +572,7 @@ async fn gating_on_requires_sign_in_and_the_allowlist() {
         username: named("ada"),
     };
     assert!(
-        svc.submit(path(), "python".into(), "x".into(), Some(ada))
+        svc.submit(path(), "python".into(), "x".into(), Some(ada), ())
             .await
             .is_ok()
     );
