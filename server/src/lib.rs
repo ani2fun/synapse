@@ -218,14 +218,17 @@ where
     let progress_state = progress::http::ProgressRoutesState {
         progress: deps.progress,
         identity: Arc::clone(&deps.ident.identity),
+        catalog: Arc::clone(&deps.catalog),
     };
     let canvas_state = canvas::http::CanvasRoutesState {
         canvas: deps.canvas,
         identity: Arc::clone(&deps.ident.identity),
+        catalog: Arc::clone(&deps.catalog),
     };
     let notes_state = notes::http::NotesRoutesState {
         notes: deps.notes,
         identity: Arc::clone(&deps.ident.identity),
+        catalog: Arc::clone(&deps.catalog),
     };
     let catalog_state = catalog::http::routes::CatalogRoutesState {
         service: deps.catalog,

@@ -209,7 +209,16 @@ async function syncFromServer(done: Set<string>): Promise<void> {
     }
     const onServer = new Set(server);
     const localOnly = [...done].filter((path) => !onServer.has(path));
-    for (const path of localOnly) void api.markProgress(path);
+    // A tick the server refuses (a lesson since renamed or removed, or a book no longer open to
+    // this reader) stays local: the refusal is expected, and must not surface as an unhandled
+    // rejection on every page.
+    for (const path of localOnly) {
+      api.markProgress(path).catch((error: unknown) => {
+        log.debug(
+          `progress push refused (${path}) — ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    }
     log.info(`progress synced — ${server.length} down, ${localOnly.length} up`);
   } catch (error) {
     log.debug(`progress sync skipped: ${error instanceof Error ? error.message : String(error)}`);

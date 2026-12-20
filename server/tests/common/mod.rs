@@ -382,3 +382,52 @@ pub fn mint(issuer: &str, username: &str) -> String {
     let key = EncodingKey::from_rsa_pem(TEST_PEM.as_bytes()).unwrap();
     jsonwebtoken::encode(&header, &claims, &key).unwrap()
 }
+
+/// A library with one public lesson, `learn/dsa/intro`, for the routes that check a lesson exists
+/// before they write.
+#[allow(dead_code)]
+pub fn one_lesson_library() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    for (relative, text) in [
+        ("01-learn/category.json", r#"{"title": "Learn"}"#),
+        ("01-learn/02-dsa/book.json", r#"{"title": "DSA"}"#),
+        ("01-learn/02-dsa/01-intro.md", "# Intro\nwelcome"),
+    ] {
+        let file = dir.path().join(relative);
+        std::fs::create_dir_all(file.parent().expect("a parent")).expect("the folders");
+        std::fs::write(file, text).expect("the file");
+    }
+    dir
+}
+
+/// Send one authenticated JSON write and answer its status and decoded body.
+#[allow(dead_code)]
+pub async fn authed_write(
+    app: Router,
+    method: &str,
+    uri: &str,
+    bearer: &str,
+    body: serde_json::Value,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    use tower::ServiceExt;
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .method(method)
+                .uri(uri)
+                .header(axum::http::header::CONTENT_TYPE, "application/json")
+                .header(axum::http::header::AUTHORIZATION, format!("Bearer {bearer}"))
+                .body(axum::body::Body::from(body.to_string()))
+                .expect("a request"),
+        )
+        .await
+        .expect("an answer");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a body");
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
+}

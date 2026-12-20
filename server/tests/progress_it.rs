@@ -225,3 +225,37 @@ async fn anonymous_progress_lists_empty_and_cannot_write() {
         "anonymous cannot un-mark either — and the multi-segment path still routes"
     );
 }
+
+/// Progress is marked only for a lesson that exists: a made-up path is refused with a 404 before
+/// the store is touched, so this runs without a database.
+#[tokio::test]
+async fn progress_for_a_lesson_that_does_not_exist_is_refused_before_the_store() {
+    let library = common::one_lesson_library();
+    let issuer = common::stub_realm().await;
+    let app = common::app_with_issuer(library.path(), "http://127.0.0.1:9", None, &issuer);
+
+    let (status, body) = common::authed_write(
+        app,
+        "POST",
+        "/api/progress",
+        &common::mint(&issuer, "ada"),
+        json!({ "path": "learn/dsa/nope" }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"], "No such lesson");
+
+    // The path the reader sends for a real lesson, `/synapse/{path}` without the prefix, passes
+    // the check and reaches the store, which answers 500 here only because there is no database.
+    let app = common::app_with_issuer(library.path(), "http://127.0.0.1:9", None, &issuer);
+    let (status, _) = common::authed_write(
+        app,
+        "POST",
+        "/api/progress",
+        &common::mint(&issuer, "ada"),
+        json!({ "path": "learn/dsa/intro" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}

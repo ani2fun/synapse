@@ -16,12 +16,15 @@ use synapse_shared::canvas::{CanvasEntryDto, SaveCanvasRequestDto};
 use synapse_shared::submission::DeleteResultDto;
 
 use crate::canvas::{CanvasError, CanvasStore, PostgresCanvasStore, check_size};
+use crate::catalog::http::{LiveCatalogService, require_readable_lesson};
 use crate::identity::http::LiveIdentityService;
 
 #[derive(Clone)]
 pub struct CanvasRoutesState {
     pub canvas: Arc<PostgresCanvasStore>,
     pub identity: Arc<LiveIdentityService>,
+    /// Asked before a save: only a lesson that exists and that the reader may open is stored.
+    pub catalog: Arc<LiveCatalogService>,
 }
 
 type ApiResult<T> = Result<(StatusCode, Json<T>), (StatusCode, Json<ApiError>)>;
@@ -122,6 +125,7 @@ fn joined(segments: &[String]) -> String {
     responses(
         (status = 201, description = "The stored entry", body = CanvasEntryDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 404, description = "No lesson there that the caller may read", body = ApiError),
         (status = 409, description = "The problem already has the most entries kept", body = ApiError),
         (status = 413, description = "Larger than the canvas limit", body = ApiError),
         (status = 500, description = "Store failed", body = ApiError)
@@ -138,6 +142,8 @@ pub(crate) async fn save_entry(
     let path = joined(&request.path);
     tracing::info!(path = path, "POST /api/canvas");
     check_size(&request.body).map_err(|error| to_error(&error))?;
+    let segments: Vec<String> = request.path.iter().filter(|s| !s.is_empty()).cloned().collect();
+    require_readable_lesson(&state.catalog, &user, &segments).await?;
     match state.canvas.save(&user.id.0, &path, &request.body).await {
         Ok(entry) => Ok((StatusCode::CREATED, Json(entry))),
         Err(error) => Err(to_error(&error)),

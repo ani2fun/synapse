@@ -2483,6 +2483,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description No lesson there that the caller may read */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description The problem already has the most entries kept */
             409: {
                 headers: {
@@ -3172,6 +3181,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiError"];
                 };
             };
+            /** @description No lesson there that the caller may read */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             /** @description Store failed */
             500: {
                 headers: {
@@ -3265,6 +3283,15 @@ export interface operations {
             };
             /** @description Anonymous */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No lesson there that the caller may read */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
