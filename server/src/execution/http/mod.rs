@@ -251,13 +251,13 @@ fn to_error(error: &ExecutionError) -> (StatusCode, Json<ApiError>) {
         ExecutionError::BackendUnavailable(detail) => (
             StatusCode::SERVICE_UNAVAILABLE,
             "Execution backend unavailable".to_owned(),
-            Some(detail.clone()),
+            crate::platform::error_text::internal("execution backend", detail),
             Some("Is go-judge running? Set EXECUTOR_URL.".to_owned()),
         ),
         ExecutionError::BackendFailed(detail) => (
             StatusCode::BAD_GATEWAY,
             "Execution backend failed".to_owned(),
-            Some(detail.clone()),
+            crate::platform::error_text::internal("execution backend", detail),
             None,
         ),
     };

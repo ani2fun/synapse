@@ -145,13 +145,13 @@ fn to_error(error: &ListenError) -> Reject {
         ListenError::EngineFailed(_) => reject(
             StatusCode::BAD_GATEWAY,
             "The speech engine is unavailable",
-            detail,
+            crate::platform::error_text::internal("speech engine", error),
             Some("Try again in a minute"),
         ),
         ListenError::StoreFailed(_) => reject(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Listening unavailable",
-            detail,
+            crate::platform::error_text::internal("listen allowlist store", error),
             None,
         ),
     }

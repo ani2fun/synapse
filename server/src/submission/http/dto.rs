@@ -89,6 +89,18 @@ pub fn to_dto(submission: &Submission) -> SubmissionDto {
 /// `NotAProblem`/`UnknownSubmission`→404 · `NotYours`→403 · `SubmitRequiresSignIn`→401 ·
 /// `NotAllowlisted`→403 · `InvalidSuite`/`StoreFailed`→500. The allowlist copy is fixed
 /// wording — the workbench renders `error — detail` verbatim.
+/// A failure of ours: a 500 with fixed text, its cause in the log (`platform::error_text`).
+fn internal_failure(error: &SubmissionError, headline: &str, what: &'static str) -> (StatusCode, ApiError) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        ApiError {
+            error: headline.to_owned(),
+            detail: crate::platform::error_text::internal(what, error),
+            hint: None,
+        },
+    )
+}
+
 pub fn to_error(error: &SubmissionError) -> (StatusCode, Json<ApiError>) {
     // The common shape: a headline, with the variant's own Display as the detail.
     let plain = |status: StatusCode, headline: &str| {
@@ -111,10 +123,10 @@ pub fn to_error(error: &SubmissionError) -> (StatusCode, Json<ApiError>) {
         SubmissionError::UnknownSubmission(_) => plain(StatusCode::NOT_FOUND, "Unknown submission"),
         SubmissionError::NotYours(_) => plain(StatusCode::FORBIDDEN, "Not your submission"),
         SubmissionError::InvalidSuite { .. } => {
-            plain(StatusCode::INTERNAL_SERVER_ERROR, "The authored suite is invalid")
+            internal_failure(error, "The authored suite is invalid", "authored suite")
         }
         SubmissionError::StoreFailed(_) => {
-            plain(StatusCode::INTERNAL_SERVER_ERROR, "Submission store failed")
+            internal_failure(error, "Submission store failed", "submission store")
         }
 
         // The two refusals answer "why not?" rather than "what broke?", so they carry fixed copy

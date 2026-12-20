@@ -87,7 +87,7 @@ fn to_error(error: &NotesError) -> (StatusCode, Json<ApiError>) {
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ApiError {
                 error: "Notes unavailable".to_owned(),
-                detail: Some(detail.clone()),
+                detail: crate::platform::error_text::internal("notes store", detail),
                 hint: None,
             }),
         ),

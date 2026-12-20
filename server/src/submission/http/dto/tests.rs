@@ -101,7 +101,8 @@ fn an_invalid_authored_suite_is_500() {
 
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body.error, "The authored suite is invalid");
-    assert_eq!(body.detail.as_deref(), Some(error.to_string().as_str()));
+    // The suite's own fault is the author's to fix from the log, not the reader's to read.
+    assert_eq!(body.detail.as_deref(), Some(crate::platform::error_text::DETAIL));
     assert_eq!(body.hint, None);
 }
 
@@ -112,7 +113,11 @@ fn a_failed_store_is_500() {
 
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body.error, "Submission store failed");
-    assert_eq!(body.detail.as_deref(), Some(error.to_string().as_str()));
+    assert_eq!(body.detail.as_deref(), Some(crate::platform::error_text::DETAIL));
+    assert!(
+        !body.detail.unwrap().contains("connection reset"),
+        "the cause stays in the log"
+    );
     assert_eq!(body.hint, None);
 }
 

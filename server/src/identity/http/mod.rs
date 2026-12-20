@@ -54,11 +54,17 @@ pub fn to_auth_error(error: &AuthError) -> (StatusCode, Json<ApiError>) {
         AuthError::InvalidToken(_) => (StatusCode::UNAUTHORIZED, "Invalid bearer token"),
         AuthError::VerifierUnavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "Token verifier unavailable"),
     };
+    // Why a token failed is the caller's to know (expired, wrong audience); why the verifier is
+    // down names the realm's host, and is ours.
+    let detail = match error {
+        AuthError::InvalidToken(_) => Some(error.to_string()),
+        AuthError::VerifierUnavailable(_) => crate::platform::error_text::internal("token verifier", error),
+    };
     (
         status,
         Json(ApiError {
             error: message.to_owned(),
-            detail: Some(error.to_string()),
+            detail,
             hint: None,
         }),
     )

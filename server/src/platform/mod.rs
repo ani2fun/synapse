@@ -10,6 +10,7 @@ pub mod client_ip;
 pub mod content_asset_routes;
 pub mod content_cache_control;
 pub mod d2_render_proxy;
+pub mod error_text;
 pub mod file_body;
 pub(crate) mod frontmatter;
 pub mod health;

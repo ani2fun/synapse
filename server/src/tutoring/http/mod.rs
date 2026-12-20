@@ -96,7 +96,7 @@ fn to_error(error: &TutorError) -> (StatusCode, Json<ApiError>) {
             StatusCode::SERVICE_UNAVAILABLE,
             Json(ApiError {
                 error: "Tutor backend unavailable".to_owned(),
-                detail: Some(detail.clone()),
+                detail: crate::platform::error_text::internal("tutor backend", detail),
                 hint: Some("Is a local model server running at TUTOR_URL?".to_owned()),
             }),
         ),
@@ -104,7 +104,7 @@ fn to_error(error: &TutorError) -> (StatusCode, Json<ApiError>) {
             StatusCode::BAD_GATEWAY,
             Json(ApiError {
                 error: "Tutor backend failed".to_owned(),
-                detail: Some(detail.clone()),
+                detail: crate::platform::error_text::internal("tutor backend", detail),
                 hint: None,
             }),
         ),

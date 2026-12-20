@@ -88,7 +88,7 @@ pub async fn list_lesson_views<V: LessonViewStore>(
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ApiError {
                 error: "Readership unavailable".to_owned(),
-                detail: Some(error.to_string()),
+                detail: crate::platform::error_text::internal("readership store", &error),
                 hint: None,
             }),
         )),
