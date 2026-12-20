@@ -1,7 +1,8 @@
-# Dependency updates for the three ecosystems this repo ships from: cargo
-# (server + shared + viz-wasm), npm (the Astro page tier and the Playwright
-# suite), and the GitHub Actions themselves — the last one matters because a
-# compromised or abandoned action runs with `packages: write` in the release job.
+# Dependency updates for the ecosystems this repo ships from: cargo (server +
+# shared + viz-wasm), npm (the Astro page tier and the Playwright suite), gomod
+# (d2-render), the Docker base images, and the GitHub Actions themselves — the
+# last one matters because a compromised or abandoned action runs with
+# `packages: write` in the release job.
 #
 # VERSION updates are OFF (`open-pull-requests-limit: 0` on every entry). Every
 # merged bump builds an image and promotes it to the cluster, so a bump cadence is
@@ -58,6 +59,30 @@ updates:
       # move when someone upgrades them and re-runs the prod-shaped checks.
       - dependency-name: monaco-editor
       - dependency-name: "@terrastruct/d2"
+
+  # d2-render. Security updates matter here more than the entry suggests: its
+  # modules are all transitive under d2, so no manifest line would ever prompt
+  # a look, and goldmark sat on an XSS until govulncheck found it.
+  - package-ecosystem: gomod
+    directory: /d2-render
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 0
+
+  # The base images. Docker has no security updates, so this entry is dormant
+  # until its limit is raised: base images move by hand, with the toolchain
+  # they carry (the Rust and Go versions are pinned in the Dockerfiles and in
+  # rust-toolchain.toml / go.mod, and must move together).
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /d2-render
+      - /runner/go-judge
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 0
 
   - package-ecosystem: github-actions
     directory: /
