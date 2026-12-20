@@ -1,14 +1,17 @@
 //! The filesystem blog adapter (`FileSystemBlogRepository`): posts are `<slug>.md`
 //! files directly under `<contentRoot>/blog/` — non-recursive, `_`-prefixed files are drafts
-//! and never ship. Reads are traversal-guarded; the watermark follows the same dev-vs-prod
-//! split as the catalog via `auto_reload`.
+//! and never ship. Reads are traversal-guarded; the version follows the same dev-vs-prod split
+//! as the catalog via `auto_reload`: in dev the files' own watermark, in production the content
+//! checkout's commit, which git-sync advances with no restart.
 
 use std::path::{Path, PathBuf};
 
 use crate::blog::application::{BlogError, BlogRepository};
+use crate::catalog::infrastructure::read_commit_sha;
 use crate::platform::blocking::run_blocking;
 
 pub struct FileSystemBlogRepository {
+    content_root: PathBuf,
     root: PathBuf,
     auto_reload: bool,
 }
@@ -16,6 +19,7 @@ pub struct FileSystemBlogRepository {
 impl FileSystemBlogRepository {
     pub fn new(content_root: impl AsRef<Path>, auto_reload: bool) -> Self {
         Self {
+            content_root: content_root.as_ref().to_path_buf(),
             root: content_root.as_ref().join("blog"),
             auto_reload,
         }
@@ -23,12 +27,17 @@ impl FileSystemBlogRepository {
 }
 
 impl BlogRepository for FileSystemBlogRepository {
+    /// Dev: the posts' own watermark. Production: the checkout's commit, the version the catalog
+    /// keys on too, so a post that lands by git-sync is listed without a restart. A root that is
+    /// not a checkout answers `"static"`, as the catalog's does.
     async fn version(&self) -> String {
-        if !self.auto_reload {
-            return "static".to_owned();
+        if self.auto_reload {
+            let root = self.root.clone();
+            run_blocking(move || watermark(&root)).await
+        } else {
+            let content_root = self.content_root.clone();
+            run_blocking(move || read_commit_sha(&content_root)).await
         }
-        let root = self.root.clone();
-        run_blocking(move || watermark(&root)).await
     }
 
     async fn load_all(&self) -> Result<Vec<(String, String)>, BlogError> {
