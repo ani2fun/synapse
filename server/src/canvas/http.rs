@@ -18,6 +18,7 @@ use synapse_shared::submission::DeleteResultDto;
 use crate::canvas::{CanvasError, CanvasStore, PostgresCanvasStore, check_size};
 use crate::catalog::http::{LiveCatalogService, require_readable_lesson};
 use crate::identity::http::LiveIdentityService;
+use crate::platform::rate_limiter::{RateLimiter, writes_refused};
 
 #[derive(Clone)]
 pub struct CanvasRoutesState {
@@ -25,6 +26,8 @@ pub struct CanvasRoutesState {
     pub identity: Arc<LiveIdentityService>,
     /// Asked before a save: only a lesson that exists and that the reader may open is stored.
     pub catalog: Arc<LiveCatalogService>,
+    /// The write budget all three per-reader stores share, one per account.
+    pub writes: Arc<RateLimiter>,
 }
 
 type ApiResult<T> = Result<(StatusCode, Json<T>), (StatusCode, Json<ApiError>)>;
@@ -57,6 +60,22 @@ fn needs_token(verb: &str) -> (StatusCode, Json<ApiError>) {
             hint: None,
         }),
     )
+}
+
+/// The signed-in caller of a write, within their write budget (`platform::rate_limiter`).
+async fn writer(
+    state: &CanvasRoutesState,
+    headers: &HeaderMap,
+    verb: &str,
+) -> Result<crate::identity::domain::AuthenticatedUser, (StatusCode, Json<ApiError>)> {
+    let Some(user) = caller_user(state, headers).await? else {
+        return Err(needs_token(verb));
+    };
+    state
+        .writes
+        .consume_authenticated(&user.id.0)
+        .map_err(writes_refused)?;
+    Ok(user)
 }
 
 /// The context error flattens HERE and only here (RS001: erase at the EDGE) — the two access
@@ -125,6 +144,7 @@ fn joined(segments: &[String]) -> String {
     responses(
         (status = 201, description = "The stored entry", body = CanvasEntryDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 429, description = "Over the write budget", body = ApiError),
         (status = 404, description = "No lesson there that the caller may read", body = ApiError),
         (status = 409, description = "The problem already has the most entries kept", body = ApiError),
         (status = 413, description = "Larger than the canvas limit", body = ApiError),
@@ -136,9 +156,7 @@ pub(crate) async fn save_entry(
     headers: HeaderMap,
     Json(request): Json<SaveCanvasRequestDto>,
 ) -> ApiResult<CanvasEntryDto> {
-    let Some(user) = caller_user(&state, &headers).await? else {
-        return Err(needs_token("Saving a canvas entry"));
-    };
+    let user = writer(&state, &headers, "Saving a canvas entry").await?;
     let path = joined(&request.path);
     tracing::info!(path = path, "POST /api/canvas");
     check_size(&request.body).map_err(|error| to_error(&error))?;
@@ -193,6 +211,7 @@ pub(crate) async fn list_entries(
     responses(
         (status = 200, description = "Deleted", body = DeleteResultDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 429, description = "Over the write budget", body = ApiError),
         (status = 403, description = "Someone else's", body = ApiError),
         (status = 404, description = "Unknown entry", body = ApiError)
     )
@@ -202,9 +221,7 @@ pub(crate) async fn delete_entry(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult<DeleteResultDto> {
-    let Some(user) = caller_user(&state, &headers).await? else {
-        return Err(needs_token("Deleting a canvas entry"));
-    };
+    let user = writer(&state, &headers, "Deleting a canvas entry").await?;
     match state.canvas.delete(&user.id.0, &id).await {
         Ok(()) => Ok((StatusCode::OK, Json(DeleteResultDto { deleted: 1 }))),
         Err(error) => Err(to_error(&error)),
@@ -220,6 +237,7 @@ pub(crate) async fn delete_entry(
     responses(
         (status = 200, description = "Erased", body = DeleteResultDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 429, description = "Over the write budget", body = ApiError),
         (status = 500, description = "Store failed", body = ApiError)
     )
 )]
@@ -227,9 +245,7 @@ pub(crate) async fn erase_all(
     State(state): State<CanvasRoutesState>,
     headers: HeaderMap,
 ) -> ApiResult<DeleteResultDto> {
-    let Some(user) = caller_user(&state, &headers).await? else {
-        return Err(needs_token("Erasing canvas entries"));
-    };
+    let user = writer(&state, &headers, "Erasing canvas entries").await?;
     match state.canvas.erase_all_for(&user.id.0).await {
         Ok(deleted) => Ok((StatusCode::OK, Json(DeleteResultDto { deleted }))),
         Err(error) => Err(to_error(&error)),

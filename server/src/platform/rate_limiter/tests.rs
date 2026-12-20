@@ -148,3 +148,18 @@ fn rotating_through_a_slash_64_does_not_mint_budgets() {
     let refused = limiter.consume_anonymous_at("2001:db8:1:2::99", 101).unwrap_err();
     assert_eq!(refused.scope, ThrottleScope::Caller);
 }
+
+/// The write limiter meters signed-in writes per account on `WRITE_BUDGET`, and one account's
+/// writes never spend another's.
+#[test]
+fn the_write_limiter_allows_its_budget_per_account_then_refuses() {
+    let writes = RateLimiter::for_writes();
+    for t in 0..u64::from(WRITE_BUDGET.limit) {
+        writes.consume_at(WRITE_BUDGET, "auth:ada", 120 + t % 60).unwrap();
+    }
+    let refused = writes.consume_at(WRITE_BUDGET, "auth:ada", 179).unwrap_err();
+    assert_eq!(refused.scope, ThrottleScope::Caller);
+    assert_eq!(refused.retry_after_sec, 1);
+    writes.consume_at(WRITE_BUDGET, "auth:bob", 179).unwrap();
+    writes.consume_at(WRITE_BUDGET, "auth:ada", 180).unwrap();
+}

@@ -19,6 +19,10 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::Json;
+use axum::http::StatusCode;
+use synapse_shared::api::ApiError;
+
 /// One bucket's shape: `limit` consumes per `window_seconds`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimitBucket {
@@ -50,6 +54,14 @@ pub struct Throttled {
     pub retry_after_sec: u32,
     pub scope: ThrottleScope,
 }
+
+/// The budget for a signed-in reader's own writes: progress, canvas and notes, together. Notes
+/// push at most every 1.5 s while typing, about 40 a minute, so this never stops a person, and
+/// it stops a script writing thousands of rows a minute.
+pub const WRITE_BUDGET: RateLimitBucket = RateLimitBucket {
+    window_seconds: 60,
+    limit: 120,
+};
 
 const PRUNE_ABOVE: usize = 4096;
 
@@ -103,6 +115,16 @@ impl RateLimiter {
         Ok(own)
     }
 
+    /// A limiter for signed-in writes alone, on [`WRITE_BUDGET`]. A write needs a bearer, so the
+    /// anonymous buckets are never drawn on, and they are empty.
+    pub fn for_writes() -> Self {
+        let none = RateLimitBucket {
+            window_seconds: 60,
+            limit: 0,
+        };
+        Self::new(none, WRITE_BUDGET, none)
+    }
+
     pub fn consume_authenticated(&self, sub: &str) -> Result<Quota, Throttled> {
         self.consume_at(self.authenticated, &format!("auth:{sub}"), now_epoch())
     }
@@ -136,6 +158,19 @@ impl RateLimiter {
             reset_epoch_sec: expiry,
         })
     }
+}
+
+/// The refusal of a write over [`WRITE_BUDGET`]: a 429 with the wait in its detail, in the
+/// envelope every refusal uses.
+pub fn writes_refused(throttled: Throttled) -> (StatusCode, Json<ApiError>) {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(ApiError {
+            error: "Too many saves".to_owned(),
+            detail: Some(format!("Retry after {}s", throttled.retry_after_sec)),
+            hint: None,
+        }),
+    )
 }
 
 /// The address a budget is kept under. IPv4 as written; IPv6 by its /64, the block one host is

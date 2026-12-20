@@ -215,20 +215,25 @@ where
         identity: Arc::clone(&deps.ident.identity),
         admin_users: Arc::clone(&deps.ident.admin_users),
     };
+    // One write budget for the three per-reader stores, kept in memory like the run budget.
+    let writes = Arc::new(RateLimiter::for_writes());
     let progress_state = progress::http::ProgressRoutesState {
         progress: deps.progress,
         identity: Arc::clone(&deps.ident.identity),
         catalog: Arc::clone(&deps.catalog),
+        writes: Arc::clone(&writes),
     };
     let canvas_state = canvas::http::CanvasRoutesState {
         canvas: deps.canvas,
         identity: Arc::clone(&deps.ident.identity),
         catalog: Arc::clone(&deps.catalog),
+        writes: Arc::clone(&writes),
     };
     let notes_state = notes::http::NotesRoutesState {
         notes: deps.notes,
         identity: Arc::clone(&deps.ident.identity),
         catalog: Arc::clone(&deps.catalog),
+        writes,
     };
     let catalog_state = catalog::http::routes::CatalogRoutesState {
         service: deps.catalog,

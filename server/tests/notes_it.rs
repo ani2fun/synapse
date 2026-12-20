@@ -232,3 +232,53 @@ async fn a_note_for_a_lesson_that_does_not_exist_is_refused_before_the_store() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"], "No such lesson");
 }
+
+/// Progress, canvas and notes share one write budget per account: once a reader's writes of one
+/// kind have spent it, a write of another kind is refused with a 429 too. The writes here are
+/// all to a missing lesson, refused before the store, so this runs without a database.
+#[tokio::test]
+async fn the_three_stores_share_one_write_budget_per_account() {
+    let library = common::one_lesson_library();
+    let issuer = common::stub_realm().await;
+    let app = common::app_with_issuer(library.path(), "http://127.0.0.1:9", None, &issuer);
+    let ada = common::mint(&issuer, "ada");
+    let budget = synapse_server::platform::rate_limiter::WRITE_BUDGET.limit;
+
+    for _ in 0..budget {
+        let (status, _) = common::authed_write(
+            app.clone(),
+            "PUT",
+            "/api/notes",
+            &ada,
+            json!({ "path": ["learn", "dsa", "nope"], "text": "a note" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    let (status, body) = common::authed_write(
+        app.clone(),
+        "POST",
+        "/api/progress",
+        &ada,
+        json!({ "path": "learn/dsa/nope" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["error"], "Too many saves");
+
+    let bob = common::mint(&issuer, "bob");
+    let (status, _) = common::authed_write(
+        app,
+        "POST",
+        "/api/progress",
+        &bob,
+        json!({ "path": "learn/dsa/nope" }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "another account has its own budget"
+    );
+}
