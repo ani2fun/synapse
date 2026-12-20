@@ -72,7 +72,10 @@ async fn main() -> anyhow::Result<()> {
     );
     let runner = Arc::new(run_service(&cfg));
     let allowlist = Arc::new(PostgresSubmissionAllowlist::new(pool.clone()));
-    let views = Arc::new(synapse_server::insights::PostgresLessonViews::new(pool.clone()));
+    let views = Arc::new(synapse_server::insights::QueuedViews::spawn(
+        Arc::new(synapse_server::insights::PostgresLessonViews::new(pool.clone())),
+        synapse_server::insights::QUEUE_CAPACITY,
+    ));
     let readiness = Arc::new(PgReadiness::new(pool.clone()));
     let progress = Arc::new(PostgresProblemProgress::new(pool.clone()));
     let canvas = Arc::new(PostgresCanvasStore::new(pool.clone()));
@@ -160,9 +163,13 @@ async fn main() -> anyhow::Result<()> {
 /// The sandbox, with the share of its time limits an anonymous run gets.
 /// Postgres FAILS FAST (Keycloak degrades gracefully instead; the system of record does not);
 /// migrations run automatically at boot, before anything is served.
+///
+/// A connection is waited for three seconds, not sqlx's thirty: with eight of them, a database
+/// that stops answering would otherwise hold every request that touches it for half a minute.
 async fn connect_postgres(url: &str) -> anyhow::Result<sqlx::PgPool> {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(8)
+        .acquire_timeout(std::time::Duration::from_secs(3))
         .connect(url)
         .await?;
     sqlx::migrate!("../migrations").run(&pool).await?;

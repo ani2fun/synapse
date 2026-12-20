@@ -207,7 +207,8 @@ pub async fn get_synapse_lesson<V: LessonViewStore>(
 ///
 /// FIRE AND FORGET: a store that is down must never cost the reader their lesson, so the error
 /// is logged at `warn` and dropped. The port returns a `Result` precisely so this policy lives
-/// here, at the call site, rather than being baked into the store.
+/// here, at the call site, rather than being baked into the store. In the deployment the store is
+/// `insights::QueuedViews`, so this never waits on the database either.
 ///
 /// `authed` counts requests that PRESENTED a bearer token, not ones that verified. Verifying
 /// would put a JWKS check on the read path of every page view, which is a real cost for one
