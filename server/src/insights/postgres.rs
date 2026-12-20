@@ -17,6 +17,20 @@ impl PostgresLessonViews {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// Delete the views older than 13 months, and say how many went.
+    ///
+    /// A year of views answers what this table is for, which lessons get opened and which never
+    /// do, across a whole teaching year, and the extra month keeps last year's month to compare
+    /// with. Older rows answer nothing the newer ones do not, while the table grows with every
+    /// read. Calendar months, so the cut does not drift with the length of the year.
+    pub async fn prune(&self) -> Result<usize, InsightsError> {
+        let done = sqlx::query("delete from lesson_view where viewed_at < now() - interval '13 months'")
+            .execute(&self.pool)
+            .await
+            .map_err(|e| store_failed(&e))?;
+        Ok(usize::try_from(done.rows_affected()).unwrap_or(usize::MAX))
+    }
 }
 
 fn store_failed(error: &sqlx::Error) -> InsightsError {

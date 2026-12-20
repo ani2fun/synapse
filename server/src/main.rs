@@ -72,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
     );
     let runner = Arc::new(run_service(&cfg));
     let allowlist = Arc::new(PostgresSubmissionAllowlist::new(pool.clone()));
+    prune_old_views(&pool);
     let views = Arc::new(synapse_server::insights::QueuedViews::spawn(
         Arc::new(synapse_server::insights::PostgresLessonViews::new(pool.clone())),
         synapse_server::insights::QUEUE_CAPACITY,
@@ -314,6 +315,19 @@ fn sweep_abandoned_submissions(submit: &Arc<synapse_server::submission::http::Li
         move || {
             let submit = Arc::clone(&sweeping);
             async move { submit.reconcile_unfinished(maintenance::JUDGE_GRACE).await }
+        },
+    ));
+}
+
+/// Lesson views are kept for 13 months: pruned at boot and then daily.
+fn prune_old_views(pool: &sqlx::PgPool) {
+    let views = Arc::new(synapse_server::insights::PostgresLessonViews::new(pool.clone()));
+    tokio::spawn(maintenance::every(
+        "prune lesson views past their retention",
+        maintenance::PRUNE_EVERY,
+        move || {
+            let views = Arc::clone(&views);
+            async move { views.prune().await }
         },
     ));
 }
