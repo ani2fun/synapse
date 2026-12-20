@@ -250,7 +250,7 @@
       "_type": "request",
       "parentId": "fld_canvas",
       "name": "POST /api/canvas",
-      "description": "Save one entry for the caller; the 201 carries the stored row (its id and createdAt are the store's). 401 when anonymous. A half-filled body is legal — every area defaults to empty.",
+      "description": "Save one entry for the caller; the 201 carries the stored row (its id and createdAt are the store's). 401 when anonymous, 413 when the body is over 64 KiB as JSON, 409 when the problem already has 50 entries for this account. A half-filled body is legal — every area defaults to empty.",
       "method": "POST",
       "url": "{{ _.base_url }}/api/canvas",
       "body": {
