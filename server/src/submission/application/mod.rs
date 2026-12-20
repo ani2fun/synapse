@@ -348,7 +348,18 @@ where
         };
         let accepted = matches!(outcome, SuiteOutcome::Accepted { .. });
         if let Err(error) = self.repo.update(&submission.completed(outcome, Utc::now())).await {
-            tracing::warn!(id = %submission.id, %error, "could not record the outcome");
+            tracing::warn!(id = %submission.id, %error, "could not record the outcome — recording a judge failure");
+            // The outcome itself may be what the store refused. A plain failure carries nothing
+            // that can be refused, and it ends the reader's poll now rather than at the sweep.
+            let plain = SuiteOutcome::JudgeFailed {
+                passed: 0,
+                total,
+                detail: "the result could not be stored — submit again".to_owned(),
+            };
+            if let Err(error) = self.repo.update(&submission.completed(plain, Utc::now())).await {
+                tracing::warn!(id = %submission.id, %error, "could not record a judge failure either — the sweep settles the row");
+            }
+            return;
         }
         // An accepted attempt promotes the lesson into the SIGNED-IN caller's progress
         // (fire-and-forget). Anonymous rows belong to nobody, so they record nothing.

@@ -7,6 +7,7 @@ use sqlx::{PgPool, Row};
 use synapse_shared::notes::NoteDto;
 
 use crate::notes::{NoteStore, NotesError};
+use crate::platform::storable;
 
 pub struct PostgresNoteStore {
     pool: PgPool,
@@ -43,7 +44,7 @@ impl NoteStore for PostgresNoteStore {
     async fn get(&self, user_id: &str, lesson_path: &str) -> Result<Option<NoteDto>, NotesError> {
         let row = sqlx::query("select * from problem_notes where user_id = $1 and lesson_path = $2")
             .bind(user_id)
-            .bind(lesson_path)
+            .bind(storable::text(lesson_path))
             .fetch_optional(&self.pool)
             .await
             .map_err(|e| store_failed(&e))?;
@@ -54,7 +55,7 @@ impl NoteStore for PostgresNoteStore {
         if text.is_empty() {
             sqlx::query("delete from problem_notes where user_id = $1 and lesson_path = $2")
                 .bind(user_id)
-                .bind(lesson_path)
+                .bind(storable::text(lesson_path))
                 .execute(&self.pool)
                 .await
                 .map_err(|e| store_failed(&e))?;
@@ -69,8 +70,8 @@ impl NoteStore for PostgresNoteStore {
              returning *",
         )
         .bind(user_id)
-        .bind(lesson_path)
-        .bind(text)
+        .bind(storable::text(lesson_path))
+        .bind(storable::text(text))
         .fetch_one(&self.pool)
         .await
         .map_err(|e| store_failed(&e))?;

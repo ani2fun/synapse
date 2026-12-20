@@ -4,6 +4,7 @@
 use sqlx::PgPool;
 use sqlx::Row;
 
+use crate::platform::storable;
 use crate::progress::{ProblemProgressStore, ProgressError};
 
 pub struct PostgresProblemProgress {
@@ -29,7 +30,7 @@ impl ProblemProgressStore for PostgresProblemProgress {
              on conflict (user_id, lesson_path) do nothing",
         )
         .bind(user_id)
-        .bind(lesson_path)
+        .bind(storable::text(lesson_path))
         .execute(&self.pool)
         .await
         .map_err(|e| store_failed(&e))?;
@@ -41,7 +42,7 @@ impl ProblemProgressStore for PostgresProblemProgress {
         // the idempotence `mark`'s `do nothing` gives the other direction.
         sqlx::query("delete from problem_progress where user_id = $1 and lesson_path = $2")
             .bind(user_id)
-            .bind(lesson_path)
+            .bind(storable::text(lesson_path))
             .execute(&self.pool)
             .await
             .map_err(|e| store_failed(&e))?;

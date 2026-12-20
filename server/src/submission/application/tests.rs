@@ -20,6 +20,8 @@ use crate::execution::domain::{Language, Tier};
 struct FakeRepo {
     rows: Mutex<HashMap<Uuid, Submission>>,
     state_log: Mutex<Vec<String>>,
+    /// Refuse every outcome but a judge failure, as a store refuses text it cannot hold.
+    refuse_outcomes: std::sync::atomic::AtomicBool,
 }
 
 impl SubmissionRepository for FakeRepo {
@@ -35,6 +37,11 @@ impl SubmissionRepository for FakeRepo {
             SubmissionState::Completed { .. } => "completed",
         };
         self.state_log.lock().unwrap().push(format!("update:{label}"));
+        if self.refuse_outcomes.load(std::sync::atomic::Ordering::SeqCst)
+            && matches!(&s.state, SubmissionState::Completed { outcome, .. } if !matches!(outcome, SuiteOutcome::JudgeFailed { .. }))
+        {
+            return Err(SubmissionError::StoreFailed("invalid byte sequence".to_owned()));
+        }
         self.rows.lock().unwrap().insert(s.id.0, s.clone());
         Ok(())
     }
@@ -388,6 +395,36 @@ async fn judge_and_complete_walks_judging_then_completed_and_never_sticks() {
     assert_eq!(log, vec!["save:pending", "update:judging", "update:completed"]);
     let stored = svc.repo.get(submission.id).await.unwrap().unwrap();
     assert!(stored.state.is_completed());
+}
+
+#[tokio::test]
+async fn an_outcome_the_store_refuses_still_ends_the_submission() {
+    let (svc, _) = service(None, vec![ok_run("0")]);
+    svc.repo
+        .refuse_outcomes
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let submission = Submission {
+        id: SubmissionId(Uuid::new_v4()),
+        lesson_path: path(),
+        language: "python".into(),
+        source: "src".into(),
+        user_id: None,
+        created_at: Utc::now(),
+        state: SubmissionState::Pending,
+    };
+    svc.repo.save(&submission).await.unwrap();
+
+    svc.judge_and_complete(submission.clone(), spec(&[Some("0")]))
+        .await;
+
+    let stored = svc.repo.get(submission.id).await.unwrap().unwrap();
+    match stored.state {
+        SubmissionState::Completed {
+            outcome: SuiteOutcome::JudgeFailed { detail, .. },
+            ..
+        } => assert!(detail.contains("could not be stored"), "{detail}"),
+        other => panic!("expected a judge failure, got {other:?}"),
+    }
 }
 
 fn row(user_id: Option<&str>) -> Submission {

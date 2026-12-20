@@ -20,4 +20,5 @@ pub mod readiness;
 pub mod security_headers;
 pub mod seo_routes;
 pub mod simulator_routes;
+pub mod storable;
 pub mod telemetry;
