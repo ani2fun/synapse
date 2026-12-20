@@ -2,7 +2,7 @@
 // browser and is covered by the Playwright suite.
 
 import { describe, expect, it } from "vitest";
-import { keyFor, parse, serialize } from "./codebenchDraft";
+import { adopt, keyFor, parse, serialize } from "./codebenchDraft";
 
 const USER = "tester";
 const PATH = "/synapse/java/basics/loops";
@@ -46,5 +46,22 @@ describe("codebenchDraft.parse", () => {
     // Right shape, wrong types — a hand-edited or half-migrated entry.
     expect(parse(JSON.stringify({ code: 42, stdin: "", savedAt: 1 }))).toBeNull();
     expect(parse(JSON.stringify({ code: "x", stdin: "", savedAt: "yesterday" }))).toBeNull();
+  });
+});
+
+describe("codebenchDraft.adopt", () => {
+  const draft = { code: "class Main { /* mine */ }", stdin: "5\n", savedAt: 1 };
+
+  it("bringsTheDraftIntoABenchOpenedBeforeTheSession", () => {
+    expect(adopt({ code: SOURCE, stdin: "" }, SOURCE, draft)).toEqual({ code: draft.code, stdin: "5\n" });
+  });
+
+  it("keepsTheInputTypedWhileWaiting", () => {
+    expect(adopt({ code: SOURCE, stdin: "9\n" }, SOURCE, draft)).toEqual({ code: draft.code, stdin: "9\n" });
+  });
+
+  it("neverReplacesABufferSomebodyIsWorkingIn", () => {
+    expect(adopt({ code: `${SOURCE}// typing`, stdin: "" }, SOURCE, draft)).toBeNull();
+    expect(adopt({ code: SOURCE, stdin: "" }, SOURCE, null)).toBeNull();
   });
 });
