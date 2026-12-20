@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# ── DEV GRANTS ───────────────────────────────────────────────────────────────
+# Puts the dev realm's users on the three allowlists: `tester` may submit, edit and listen, `test1`
+# may only submit (the signed-in specs prove the listen gate with a reader who is refused).
+#
+# A script and not a migration, because a migration also runs in production, where these names
+# belong to real GitHub accounts. For the same reason it refuses any database that is not on this
+# machine. Run it after the server has started once: the server applies the migrations.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+dsn="${DATABASE_URL:-${SYNAPSE_DATABASE_URL:-postgres://synapse:synapse@localhost:5532/synapse_rs}}"
+host="${dsn#*://}"
+host="${host#*@}"
+host="${host%%[:/?]*}"
+case "$host" in
+  localhost | 127.0.0.1) ;;
+  *)
+    echo "✗ seed-dev-grants only writes to a database on this machine, not '$host'" >&2
+    exit 1
+    ;;
+esac
+
+sql="
+insert into submission_allowlist (username, note)
+  values ('tester', 'dev grant'), ('test1', 'dev grant') on conflict do nothing;
+insert into content_editor_allowlist (username, note)
+  values ('tester', 'dev grant') on conflict do nothing;
+insert into listen_allowlist (username, note)
+  values ('tester', 'dev grant') on conflict do nothing;
+"
+# The host's psql when there is one, else the one inside the compose database.
+if command -v psql >/dev/null; then
+  psql "$dsn" --quiet --set ON_ERROR_STOP=1 --command "$sql"
+else
+  db="${dsn##*/}"
+  docker compose exec -T db psql --username synapse --dbname "${db%%\?*}" \
+    --quiet --set ON_ERROR_STOP=1 --command "$sql"
+fi
+echo "→ dev grants in place (tester: submit, edit, listen · test1: submit)"
