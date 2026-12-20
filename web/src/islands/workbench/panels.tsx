@@ -149,10 +149,13 @@ export function Output({
 export function TestsPanel({
   tests,
   onSwitch,
+  locked = false,
 }: {
   tests: TestsState;
   /** Fired on chip click / append AFTER the re-seed — the block clears stale run output. */
   onSwitch: (caseIndex: number) => void;
+  /** The reader's saved suite is still on its way; typing now would be typing into the wrong one. */
+  locked?: boolean;
 }) {
   const spec = useStore(tests.spec);
   const active = useStore(tests.activeCase);
@@ -187,6 +190,7 @@ export function TestsPanel({
           class="wb__chip wb__chip--add"
           aria-label="Add a test case"
           title="Add a test case of your own"
+          disabled={locked}
           onClick={() => {
             // An empty case has nothing to check — the chip stays unbadged until the code
             // actually crashes on it, which is the honest signal.
@@ -204,6 +208,7 @@ export function TestsPanel({
             <input
               class="wb__input"
               placeholder={arg.placeholder ?? ""}
+              readOnly={locked}
               value={values[arg.id] ?? ""}
               onInput={(event) => {
                 const value = (event.target as HTMLInputElement).value;

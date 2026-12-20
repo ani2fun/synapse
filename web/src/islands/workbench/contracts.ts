@@ -95,6 +95,10 @@ declare global {
      *  mounts on every page kind, and pulling in the auth store would drag its module graph into
      *  every page's eager bundle. */
     __synapseUser?: () => string | null;
+    /** Whether the session question has an answer yet. False from page load until the auth store
+     *  has restored a session or found none; `__synapseUser` is null in both, and a surface that
+     *  stores something per account must tell "signed out" from "not known yet". */
+    __synapseAuthSettled?: () => boolean;
     /** Start the sign-in redirect. A seam for the same reason as `__synapseUser`: a signed-out
      *  Run must ask for an account (the server refuses an anonymous run), and the workbench
      *  cannot import the auth store without growing every page's eager bundle. */
@@ -148,6 +152,12 @@ declare global {
 
 export function isAuthed(): boolean {
   return window.__synapseAuth?.() ?? false;
+}
+
+/** Whether it is known who is reading. Before this `currentUser()` is null for everybody, so do
+ *  not load or save anything per account — `followOwner` (`ownedDraft.ts`) waits for it. */
+export function isAuthSettled(): boolean {
+  return window.__synapseAuthSettled?.() ?? false;
 }
 
 /** Send the reader to sign in. A no-op until the auth store has installed the seam, which is

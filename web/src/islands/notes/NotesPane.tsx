@@ -21,7 +21,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import * as log from "../../lib/log";
 import * as api from "../../lib/api/client";
-import { AUTH_CHANGED, currentUser, isAuthed } from "../workbench/contracts";
+import { currentUser, isAuthed } from "../workbench/contracts";
+import { followOwner } from "../workbench/ownedDraft";
 import { applyFormat, NOTES_MAX, spliceOf } from "./format";
 import type { FormatAction } from "./format";
 import * as store from "./store";
@@ -125,6 +126,9 @@ export function NotesPane({ path }: { path: string[] }) {
   const [mode, setMode] = useState<"write" | "preview">("write");
   const [status, setStatus] = useState<SyncStatus>("idle");
   const [toast, setToast] = useState<string | null>(null);
+  /** False until it is known whose note this is. Anything typed before that would be saved as the
+   *  signed-out reader's and vanish from view when the session arrives, so the field is locked. */
+  const [ready, setReady] = useState(false);
 
   const say = (message: string) => {
     setToast(message);
@@ -260,17 +264,17 @@ export function NotesPane({ path }: { path: string[] }) {
 
   useEffect(() => {
     log.info(`notes pane mounted — /${path.join("/")}`);
-    loadNote();
     // A sign-in or sign-out changes whose notes these are. Whatever was typed so far belongs to
     // the key it was typed under, so it is written THERE before the pane switches over.
-    const onAuth = () => {
+    const unfollow = followOwner((user) => {
       flushLocal();
       window.clearTimeout(pushTimer.current);
       generation.current += 1;
-      key.current = store.keyFor(currentUser(), path);
-      log.debug("notes: auth changed — reloading under the new owner");
+      key.current = store.keyFor(user, path);
+      log.debug(`notes: opening ${user === null ? "the signed-out" : "the account's"} note`);
       loadNote();
-    };
+      setReady(true);
+    });
     // Leaving: the local write is what must land; the push is a best effort, and an unsynced
     // copy is pushed the next time this note opens anyway.
     const onLeave = () => {
@@ -281,13 +285,12 @@ export function NotesPane({ path }: { path: string[] }) {
       if (document.visibilityState === "hidden") onLeave();
     };
     const onOnline = () => void push();
-    window.addEventListener(AUTH_CHANGED, onAuth);
     window.addEventListener("pagehide", onLeave);
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onHide);
     return () => {
       flushLocal();
-      window.removeEventListener(AUTH_CHANGED, onAuth);
+      unfollow();
       window.removeEventListener("pagehide", onLeave);
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onHide);
@@ -319,7 +322,7 @@ export function NotesPane({ path }: { path: string[] }) {
 
   const format = (action: FormatAction) => {
     const el = field.current;
-    if (!el || mode !== "write") return;
+    if (!el || mode !== "write" || !ready) return;
     const before = el.value;
     const edit = applyFormat(before, el.selectionStart, el.selectionEnd, action);
     if (edit.text.length > NOTES_MAX) {
@@ -363,7 +366,7 @@ export function NotesPane({ path }: { path: string[] }) {
                     type="button"
                     title={hint}
                     aria-label={hint}
-                    disabled={mode !== "write"}
+                    disabled={mode !== "write" || !ready}
                     // Keep focus (and so the selection) in the textarea: a button that takes focus
                     // on mousedown collapses the very selection it is about to format.
                     onMouseDown={(event) => event.preventDefault()}
@@ -408,6 +411,7 @@ export function NotesPane({ path }: { path: string[] }) {
           ref={field}
           class="pnotes__field"
           hidden={mode !== "write"}
+          readOnly={!ready}
           aria-label="Notes"
           placeholder="Start writing"
           maxLength={NOTES_MAX}

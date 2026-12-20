@@ -142,6 +142,15 @@ export class TestsState {
     this.values = new Store(seedValues(spec, activeCase));
   }
 
+  /** Put another suite in place: the one this reader saved. Verdicts go with the old one, because
+   *  they are keyed by a case index that now names a different case. */
+  replace(spec: TestSpec, activeCase: number): void {
+    this.spec.set(spec);
+    this.verdicts.set(new Map());
+    this.ranCase.set(null);
+    this.switchTo(activeCase);
+  }
+
   recordVerdict(caseIndex: number, verdict: Verdict): void {
     this.verdicts.update((map) => new Map(map).set(caseIndex, verdict));
   }

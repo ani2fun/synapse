@@ -33,7 +33,6 @@ import {
   SUBMITTED,
   USE_CASE,
   VIZ_READY,
-  currentUser,
   isAuthed,
   requestSignIn,
 } from "./contracts";
@@ -43,6 +42,7 @@ import { CopyButton } from "./CopyButton";
 import { FormatButton } from "./FormatButton";
 import { LanguagePin } from "./LanguagePin";
 import * as lazy from "./lazy";
+import { followOwner, OwnedDraft } from "./ownedDraft";
 import { Output, TestsPanel, VerdictPanel } from "./panels";
 import { BlockStore, SubmitStore, TestsState } from "./state";
 import * as testsDraft from "./testsDraft";
@@ -112,21 +112,13 @@ export function Workbench({
   // ── the tests draft: the authored fingerprint is taken ONCE, from the suite the page was served
   //    with, so the reader's own edits never retire their own draft ──
   const authoredPrint = useMemo(() => (spec ? testsDraft.fingerprintOf(spec) : ""), []);
-  // A getter, not a value: `currentUser()` answers differently after a sign-in mid-session, and the
-  // draft must follow the account without needing a re-install (CanvasPane's `draftKey`).
-  const draftKey = () => testsDraft.keyFor(currentUser(), lessonPath);
 
   // ── stores, minted once ──
   const stores = useMemo(() => variants.map((v) => new BlockStore(v.source)), []);
   const submit = useMemo(() => new SubmitStore(), []);
-  const tests = useMemo(() => {
-    if (!spec) return null;
-    if (!persistTests) return new TestsState(spec);
-    const restored = testsDraft.load(draftKey(), authoredPrint);
-    if (!restored) return new TestsState(spec);
-    log.debug(`tests: restored ${restored.cases.length} case(s) from this browser`);
-    return new TestsState({ ...spec, cases: restored.cases }, restored.activeCase);
-  }, []);
+  const tests = useMemo(() => (spec ? new TestsState(spec) : null), []);
+  // A suite kept in this browser belongs to whoever is reading, and that is not known at mount.
+  const [testsLocked, setTestsLocked] = useState(persistTests === true && spec != null);
   const start = useMemo(() => preferredIndex(variants, pinnedLanguage()), []);
   const [active, setActive] = useState(start);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -445,33 +437,40 @@ export function Workbench({
 
   // ── the tests draft: debounced autosave, flushed before the tab can take it away ──
   useEffect(() => {
-    if (!persistTests || !tests) return;
-    let timer: number | null = null;
-    const flush = () => {
-      if (timer != null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
-      testsDraft.save(draftKey(), tests.spec.get().cases, tests.activeCase.get(), authoredPrint);
-    };
-    const schedule = () => {
-      if (timer != null) window.clearTimeout(timer);
-      timer = window.setTimeout(flush, DRAFT_SAVE_MS);
-    };
+    if (!persistTests || !tests || !spec) return;
+    const draft = new OwnedDraft<testsDraft.RestoredDraft>(
+      testsDraft.placeFor(authoredPrint),
+      () => ({ cases: tests.spec.get().cases, activeCase: tests.activeCase.get() }),
+      DRAFT_SAVE_MS,
+    );
+    let started = false;
+    const unfollow = followOwner((user) => {
+      draft.open(testsDraft.keyFor(user, lessonPath), (saved) => {
+        if (saved) log.debug(`tests: restored ${saved.cases.length} case(s) from this browser`);
+        // The authored suite is already on screen the first time, so there is nothing to replace.
+        if (saved) tests.replace({ ...spec, cases: saved.cases }, saved.activeCase);
+        else if (started) tests.replace(spec, 0);
+      });
+      started = true;
+      setTestsLocked(false);
+    });
+    const touch = () => draft.touch();
+    const flush = () => draft.flush();
     // `pagehide` and a hidden `visibilitychange` are what a closed tab and a backgrounded one
     // actually fire — `beforeunload` is unreliable on mobile — so the last keystrokes survive
     // rather than dying inside the debounce window. (CanvasPane's reasoning verbatim.)
     const onHide = () => {
       if (document.visibilityState === "hidden") flush();
     };
-    const unsubs = [tests.spec.subscribe(schedule), tests.activeCase.subscribe(schedule)];
+    const unsubs = [tests.spec.subscribe(touch), tests.activeCase.subscribe(touch)];
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", onHide);
     return () => {
       for (const unsub of unsubs) unsub();
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", onHide);
-      if (timer != null) window.clearTimeout(timer);
+      unfollow();
+      flush();
     };
   }, []);
 
@@ -685,7 +684,7 @@ export function Workbench({
           </div>
         </div>
       )}
-      {tests && <TestsPanel tests={tests} onSwitch={onCaseSwitch} />}
+      {tests && <TestsPanel tests={tests} onSwitch={onCaseSwitch} locked={testsLocked} />}
       <Output
         state={state}
         tests={tests}
