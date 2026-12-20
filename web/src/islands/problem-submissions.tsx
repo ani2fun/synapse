@@ -35,12 +35,15 @@ type Rows = { kind: "loading" } | { kind: "error"; message: string } | { kind: "
 // VERDICT BADGE + ROW HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
 
-function badgeFor(verdict: string | null | undefined): [cls: string, text: string] {
-  switch (verdict) {
+function badgeFor(dto: Submission): [cls: string, text: string] {
+  switch (dto.verdict) {
     case "accepted":
       return ["subs__status subs__status--ok", "Accepted"];
     case "rejected":
-      return ["subs__status subs__status--fail", "Wrong answer"];
+      return [
+        "subs__status subs__status--fail",
+        dto.firstFailure?.runStatus === "CompileError" ? "Did not compile" : "Wrong answer",
+      ];
     case "judge-failed":
       return ["subs__status subs__status--warn", "Judge failed"];
     default:
@@ -122,7 +125,7 @@ function SubsTable({
       </thead>
       <tbody>
         {list.map((dto, i) => {
-          const [badgeClass, badgeText] = badgeFor(dto.verdict);
+          const [badgeClass, badgeText] = badgeFor(dto);
           const cases = casesLabel(dto);
           const on = selected === dto.id;
           return (

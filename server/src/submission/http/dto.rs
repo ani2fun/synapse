@@ -49,6 +49,7 @@ pub fn to_dto(submission: &Submission) -> SubmissionDto {
                         expected: first_failure.expected.clone(),
                         stdout: first_failure.stdout.clone(),
                         stderr: first_failure.stderr.clone(),
+                        compile_output: first_failure.compile_output.clone(),
                         run_status: format!("{:?}", first_failure.status),
                     }),
                     at,

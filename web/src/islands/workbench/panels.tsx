@@ -303,14 +303,19 @@ export function VerdictPanel({
             <pre class="wb__failure-line">{`${id}: ${value}`}</pre>
           ))}
           {failure.expected != null && <pre class="wb__failure-line">expected: {failure.expected}</pre>}
-          <pre class="wb__failure-line">stdout:   {failure.stdout}</pre>
+          {failure.compileOutput ? (
+            <pre class="wb__failure-line">compiler: {failure.compileOutput}</pre>
+          ) : (
+            <pre class="wb__failure-line">stdout:   {failure.stdout}</pre>
+          )}
           {failure.stderr !== "" && <pre class="wb__failure-line">stderr:   {failure.stderr}</pre>}
         </div>
       );
     }
+    const title = failure?.runStatus === "CompileError" ? "Did not compile ✗" : "Wrong answer ✗";
     return (
       <div class="wb__verdict wb__verdict--rejected">
-        Wrong answer ✗ — {counts} cases passed
+        {title} — {counts} cases passed
         {detail}
       </div>
     );

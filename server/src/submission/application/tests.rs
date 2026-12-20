@@ -330,6 +330,27 @@ async fn judging_stops_at_the_first_failure() {
 }
 
 #[tokio::test]
+async fn a_compile_error_carries_what_the_compiler_said() {
+    let did_not_compile = Ok(RunResult {
+        status: RunStatus::CompileError,
+        stdout: String::new(),
+        stderr: String::new(),
+        compile_output: "Main.java:3: error: ';' expected".to_owned(),
+        time_seconds: None,
+        memory_kb: None,
+    });
+    let (svc, _) = service(None, vec![did_not_compile]);
+    let outcome = svc
+        .judge(&spec(&[Some("0")]), "java", "src", Tier::SignedIn)
+        .await;
+    let SuiteOutcome::Rejected { first_failure, .. } = outcome else {
+        panic!("expected a rejection");
+    };
+    assert_eq!(first_failure.status, RunStatus::CompileError);
+    assert_eq!(first_failure.compile_output, "Main.java:3: error: ';' expected");
+}
+
+#[tokio::test]
 async fn a_crash_is_a_rejection_carrying_the_crash_status() {
     let (svc, _) = service(None, vec![crashed_run()]);
     let outcome = svc

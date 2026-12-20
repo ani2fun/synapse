@@ -208,6 +208,9 @@ struct FailedCaseJson {
     expected: Option<String>,
     stdout: String,
     stderr: String,
+    /// Absent in rows written before it was kept, and in every case that compiled.
+    #[serde(rename = "compileOutput", default, skip_serializing_if = "String::is_empty")]
+    compile_output: String,
     status: RunStatus,
 }
 
@@ -228,6 +231,7 @@ impl From<&SuiteOutcome> for OutcomeJson {
                     expected: first_failure.expected.clone(),
                     stdout: first_failure.stdout.clone(),
                     stderr: first_failure.stderr.clone(),
+                    compile_output: first_failure.compile_output.clone(),
                     status: first_failure.status,
                 },
             },
@@ -261,6 +265,7 @@ impl From<OutcomeJson> for SuiteOutcome {
                     expected: first_failure.expected,
                     stdout: first_failure.stdout,
                     stderr: first_failure.stderr,
+                    compile_output: first_failure.compile_output,
                     status: first_failure.status,
                 },
             },
