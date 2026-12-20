@@ -76,6 +76,23 @@ export function load(key: string): CodebenchDraft | null {
   return draft;
 }
 
+/**
+ * What the bench shows once a reader with a saved draft turns out to be signed in, or null to leave
+ * it alone. The session is restored a moment after the page, so a bench opened early holds the
+ * fence; the next edit would then save the fence over the draft.
+ *
+ * A buffer that differs from the fence is never replaced: somebody is working in it. The stdin box
+ * is open to signed-out readers too, so what was typed there wins over the saved input.
+ */
+export function adopt(
+  bench: { readonly code: string; readonly stdin: string },
+  authored: string,
+  draft: CodebenchDraft | null,
+): { readonly code: string; readonly stdin: string } | null {
+  if (draft === null || bench.code !== authored) return null;
+  return { code: draft.code, stdin: bench.stdin === "" ? draft.stdin : bench.stdin };
+}
+
 /** Persist the buffer (debounced by the caller). A denied write is a silent no-op — the accessor
  *  swallows it — so a storage-denied profile degrades to the old reset-on-reopen behaviour rather
  *  than breaking the editor. */

@@ -16,7 +16,7 @@
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 
-import { clear as clearDraft, keyFor, load as loadDraft, save as saveDraft } from "./codebenchDraft";
+import { adopt as adoptDraft, clear as clearDraft, keyFor, load as loadDraft, save as saveDraft } from "./codebenchDraft";
 import { displayLang } from "../../lib/execution/blocks";
 import * as executor from "../../lib/execution/executor";
 import type { EditorHandle } from "../../lib/islands/editor/monaco";
@@ -215,14 +215,21 @@ export function CodebenchModal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
 
-  // Signing in mid-session unlocks the buffer in place — and gives the draft an owner to key on,
-  // without which the newly writable editor would save nothing. RECOMPUTE only, never re-load:
-  // pulling a stored draft into a buffer someone is already typing in would destroy the very
-  // edits this exists to keep.
+  // A session arriving while the bench is open unlocks the buffer in place, gives the draft an
+  // owner to key on, and brings in the draft that owner saved — unless somebody is already working
+  // in the buffer (`adopt` decides).
   useEffect(() => {
     mounted.current?.setReadOnly(!authed);
     const r = requestRef.current;
     draftKeyRef.current = r ? keyForOpen(r) : null;
+    if (!r || draftKeyRef.current === null) return;
+    const bench = { code: block.state.get().code, stdin: stdinRef.current };
+    const adopted = adoptDraft(bench, r.code, loadDraft(draftKeyRef.current));
+    if (adopted === null) return;
+    log.debug(`codebench: the session arrived — restored an edited buffer (${r.language})`);
+    applyStdin(adopted.stdin);
+    block.state.update((s) => executor.setCode(s, adopted.code));
+    mounted.current?.setValue(adopted.code);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authed]);
 
