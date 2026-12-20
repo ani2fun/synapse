@@ -37,6 +37,7 @@ use synapse_server::platform::admission::Admission;
 use synapse_server::platform::rate_limiter::{RateLimitBucket, RateLimiter};
 use synapse_server::platform::readiness::PgReadiness;
 use synapse_server::progress::PostgresProblemProgress;
+use synapse_server::shutdown;
 use synapse_server::submission::application::SubmitSolution;
 use synapse_server::submission::infrastructure::{
     FsProblemTests, PostgresSubmissionAllowlist, PostgresSubmissionRepository, ProgressRecorderAdapter,
@@ -162,10 +163,7 @@ async fn main() -> anyhow::Result<()> {
         audiences: content.audiences.clone(),
         readiness,
     });
-    // Connect info feeds the anonymous rate-limit key's socket-peer fallback.
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    shutdown::serve(listener, app, shutdown::signal(), shutdown::DRAIN_LIMIT).await?;
     tracing::info!("drained — bye");
     Ok(())
 }
@@ -435,35 +433,4 @@ fn authoring_state(
         admin_users: Arc::clone(&identity.admin_users),
         limiter: Arc::clone(limiter),
     })
-}
-
-/// Resolves on SIGTERM (what Kubernetes sends first on a rolling update or eviction) or on
-/// Ctrl-C (the dev loop). Without this, `axum::serve` runs until the process is killed and
-/// in-flight requests die mid-response; the pod's `terminationGracePeriodSeconds` must exceed
-/// the drain this allows. It does NOT save detached judging tasks — those are covered by the
-/// boot-time reconciler, which is the durable half of the fix (OOM kills get no signal at all).
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            // Never resolve rather than take the process down over a missing handler.
-            Err(error) => {
-                tracing::warn!(%error, "no SIGTERM handler — falling back to ctrl-c only");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        () = ctrl_c => tracing::info!("ctrl-c received — draining"),
-        () = terminate => tracing::info!("SIGTERM received — draining"),
-    }
 }
