@@ -218,6 +218,7 @@ function Editor(props: EditorProps) {
         findings={findings}
         onReview={() => setReviewing(true)}
       />
+      {props.source.proposal && <OpenRequestNote request={props.source.proposal} />}
       {props.offer && (
         <div class="edit-page__draft" role="status">
           <span>
@@ -248,6 +249,7 @@ function Editor(props: EditorProps) {
           lessonPath={props.lessonPath}
           repo={props.source.repo}
           baseBranch={props.source.baseBranch}
+          openRequest={props.source.proposal ?? null}
           findings={findings}
           submitting={submitting}
           onSubmit={(summary) => void submit(summary)}
@@ -255,6 +257,31 @@ function Editor(props: EditorProps) {
           onGotoLine={(line) => handleRef.current?.goToLine(line)}
         />
       )}
+    </div>
+  );
+}
+
+/** The text in the editor is the caller's open change request, not the page as published. */
+function OpenRequestNote({ request }: { request: EditRequest }) {
+  return (
+    <div class="edit-page__draft" role="status">
+      <span>
+        You are editing your open change request
+        {request.prUrl ? (
+          <>
+            {" "}
+            <a href={request.prUrl} target="_blank" rel="noopener noreferrer">
+              #{request.prNumber}
+            </a>
+          </>
+        ) : (
+          <>
+            {" "}
+            on <code>{request.branch}</code>
+          </>
+        )}
+        . The text below already includes your earlier changes; submitting adds a commit to it.
+      </span>
     </div>
   );
 }

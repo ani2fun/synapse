@@ -51,10 +51,26 @@ impl ContentForge for ConfiguredForge {
         file_path: &str,
         content: &str,
         message: &str,
+        replaces: &str,
     ) -> Result<String, AuthoringError> {
         match self {
-            Self::GitHub(forge) => forge.commit_file(branch, file_path, content, message).await,
-            Self::DryRun(forge) => forge.commit_file(branch, file_path, content, message).await,
+            Self::GitHub(forge) => {
+                forge
+                    .commit_file(branch, file_path, content, message, replaces)
+                    .await
+            }
+            Self::DryRun(forge) => {
+                forge
+                    .commit_file(branch, file_path, content, message, replaces)
+                    .await
+            }
+        }
+    }
+
+    async fn read_file(&self, branch: &str, file_path: &str) -> Result<Option<String>, AuthoringError> {
+        match self {
+            Self::GitHub(forge) => forge.read_file(branch, file_path).await,
+            Self::DryRun(forge) => forge.read_file(branch, file_path).await,
         }
     }
 

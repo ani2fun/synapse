@@ -16,7 +16,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::authoring::domain::branch::branch_for;
-use crate::authoring::domain::validation::{fingerprint, normalise, validate};
+use crate::authoring::domain::validation::{blob_id, fingerprint, normalise, validate};
 use crate::authoring::domain::{EditRequest, EditRequestId, ProposalLocation};
 use crate::catalog::domain::content_tree::PRIMARY_SOURCE_ID;
 use crate::identity::domain::Username;
@@ -39,6 +39,9 @@ pub struct EditableSource {
     pub source: String,
     pub fingerprint: String,
     pub content_version: String,
+    /// The contributor's open proposal for this page, when `source` is its text rather than the
+    /// page as the library serves it.
+    pub proposal: Option<Proposal>,
 }
 
 /// What a submission produced.
@@ -58,6 +61,15 @@ pub struct ForgeTarget {
     pub base_branch: String,
     /// The public origin, for the live-page link in a pull-request body.
     pub site_url: String,
+}
+
+/// What an edit of a page starts from.
+struct Base {
+    text: String,
+    /// The open proposal a submit revises.
+    open: Option<EditRequest>,
+    /// Whether `text` is that proposal's own text rather than the page as published.
+    from_proposal: bool,
 }
 
 pub struct ProposeEdit<Source, Editors, Repo, Forge> {
@@ -154,14 +166,54 @@ where
             .await?
             .ok_or_else(|| AuthoringError::NotEditable(joined.clone()))?;
         let target = self.target_of(&file.source_id).await?;
+        let base = self.base_for(username.as_str(), &joined, &file).await?;
+        let proposal = match base.open.filter(|_| base.from_proposal) {
+            Some(request) => Some(Proposal {
+                mode: self.forge_at(&request.location().repo).await?.mode(),
+                request,
+                reused: true,
+            }),
+            None => None,
+        };
         Ok(EditableSource {
             lesson_path: joined,
             repo: target.repo,
             base_branch: target.base_branch,
             file_path: file.file_path,
-            fingerprint: fingerprint(&file.source),
-            source: file.source,
+            fingerprint: fingerprint(&base.text),
+            source: base.text,
             content_version: self.source.content_version().await,
+            proposal,
+        })
+    }
+
+    /// What an edit of this page starts from. With a proposal still open it is that proposal's text:
+    /// its branch already carries the contributor's earlier edit, and a second edit started from the
+    /// library's copy would take the first one back out. Otherwise it is the page as served. A forge
+    /// that keeps no files (the dry run) has no proposal text to give.
+    async fn base_for(
+        &self,
+        username: &str,
+        lesson_path: &str,
+        file: &LessonFile,
+    ) -> Result<Base, AuthoringError> {
+        let Some(open) = self.reusable(username, lesson_path).await? else {
+            return Ok(Base {
+                text: file.source.clone(),
+                open: None,
+                from_proposal: false,
+            });
+        };
+        let at = open.location();
+        let text = self
+            .forge_at(&at.repo)
+            .await?
+            .read_file(&at.branch, &at.file_path)
+            .await?;
+        Ok(Base {
+            from_proposal: text.is_some(),
+            text: text.unwrap_or_else(|| file.source.clone()),
+            open: Some(open),
         })
     }
 
@@ -201,16 +253,18 @@ where
             .ok_or_else(|| AuthoringError::NotEditable(joined.clone()))?;
 
         // The drift guard. The editor may have been open for an hour; committing a rewrite of a
-        // file that moved in the meantime would silently discard whatever landed in between.
-        if fingerprint(&file.source) != base_fingerprint {
+        // file that moved in the meantime would silently discard whatever landed in between. The
+        // forge checks the same thing against the repository itself (`commit_file`'s `replaces`).
+        let Base { text: base, open, .. } = self.base_for(username.as_str(), &joined, &file).await?;
+        if fingerprint(&base) != base_fingerprint {
             tracing::info!(path = %joined, "edit refused — the source moved under the editor");
             return Err(AuthoringError::SourceMoved(joined));
         }
 
         // `?` rather than a `map_err` that stringifies: which rule was broken survives to the
         // edge, where it becomes the sentence telling the contributor what to fix.
-        let content = validate(&file.source, source)?;
-        if content == normalise(&file.source) {
+        let content = validate(&base, source)?;
+        if content == normalise(&base) {
             return Err(AuthoringError::NoChange);
         }
 
@@ -218,10 +272,11 @@ where
         // message and a branch segment, neither of which is a comparison the spelling can break.
         let username = username.as_str();
         let message = message::commit_message(&joined, username, summary);
-        match self.reusable(username, &joined).await? {
-            Some(existing) => self.revise(existing, &content, &message).await,
+        let replaces = blob_id(&base);
+        match open {
+            Some(existing) => self.revise(existing, &content, &message, &replaces).await,
             None => {
-                self.open_new(username, &joined, &file, &content, &message, summary)
+                self.open_new(username, &joined, &file, &content, &message, summary, &replaces)
                     .await
             }
         }
@@ -266,6 +321,7 @@ where
         existing: EditRequest,
         content: &str,
         message: &str,
+        replaces: &str,
     ) -> Result<Proposal, AuthoringError> {
         let forge = self.forge_at(&existing.location().repo).await?;
         forge
@@ -274,6 +330,7 @@ where
                 &existing.location().file_path,
                 content,
                 message,
+                replaces,
             )
             .await?;
         let revised = existing.revised(Utc::now());
@@ -292,6 +349,7 @@ where
 
     /// A fresh branch and a new pull request. The attempt number comes from the store rather than
     /// from scanning the forge's refs, which keeps the common path one query instead of a listing.
+    #[allow(clippy::too_many_arguments)] // each is one fact about this commit; a struct would only rename them
     async fn open_new(
         &self,
         username: &str,
@@ -300,6 +358,7 @@ where
         content: &str,
         message: &str,
         summary: Option<&str>,
+        replaces: &str,
     ) -> Result<Proposal, AuthoringError> {
         let file_path = file.file_path.as_str();
         let target = self.target_of(&file.source_id).await?;
@@ -310,7 +369,9 @@ where
             .await?
             .saturating_add(1);
         let branch = branch_for(username, lesson_path, attempt);
-        forge.commit_file(&branch, file_path, content, message).await?;
+        forge
+            .commit_file(&branch, file_path, content, message, replaces)
+            .await?;
 
         let title = message::pull_request_title(lesson_path);
         let body = message::pull_request_body(&target.site_url, lesson_path, file_path, username, summary);

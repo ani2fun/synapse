@@ -58,10 +58,16 @@ impl GitHubForge {
     }
 
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.accepting(method, path, "application/vnd.github+json")
+    }
+
+    /// A request for one media type. `RequestBuilder::header` appends, so the type is set once
+    /// here rather than overridden later.
+    fn accepting(&self, method: reqwest::Method, path: &str, accept: &str) -> reqwest::RequestBuilder {
         self.client
             .request(method, format!("{}{path}", self.api_base))
             .bearer_auth(&self.token)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header(reqwest::header::ACCEPT, accept)
             .header(reqwest::header::USER_AGENT, USER_AGENT)
             .header("X-GitHub-Api-Version", API_VERSION)
     }
@@ -157,16 +163,32 @@ impl ContentForge for GitHubForge {
         file_path: &str,
         content: &str,
         message: &str,
+        replaces: &str,
     ) -> Result<String, AuthoringError> {
-        if self.head_of(branch).await?.is_none() {
+        // The version this edit replaces must be the one it lands on: the branch's own copy when
+        // the branch exists, else the default branch's. Checked BEFORE a branch is created, so a
+        // refusal leaves nothing behind.
+        let exists = self.head_of(branch).await?.is_some();
+        let onto = if exists { branch } else { self.base_branch.as_str() };
+        let current = self.blob_sha(onto, file_path).await?;
+        if current.as_deref() != Some(replaces) {
+            tracing::info!(
+                onto,
+                file_path,
+                current = current.as_deref().unwrap_or("absent"),
+                replaces,
+                "edit refused — the repository holds a different version than the one edited"
+            );
+            return Err(AuthoringError::SourceMoved(file_path.to_owned()));
+        }
+        if !exists {
             self.create_branch(branch).await?;
         }
-        let existing = self.blob_sha(branch, file_path).await?;
         let payload = PutContents {
             message,
             content: base64::engine::general_purpose::STANDARD.encode(content),
             branch,
-            sha: existing.as_deref(),
+            sha: current.as_deref(),
         };
         let path = format!("/repos/{}/contents/{file_path}", self.repo);
         let response = self
@@ -183,6 +205,25 @@ impl ContentForge for GitHubForge {
         let body: PutContentsResponse = decode(response, "commit file").await?;
         tracing::info!(branch, file_path, commit = %body.commit.sha, "committed to the content repository");
         Ok(body.commit.sha)
+    }
+
+    async fn read_file(&self, branch: &str, file_path: &str) -> Result<Option<String>, AuthoringError> {
+        let path = format!("/repos/{}/contents/{file_path}?ref={branch}", self.repo);
+        // The raw media type answers with the file's bytes, whatever their size; the JSON one
+        // leaves `content` empty past 1 MB.
+        let request = self.accepting(reqwest::Method::GET, &path, "application/vnd.github.raw+json");
+        let response = self.send(request, "read file").await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(failed(response, "read file").await);
+        }
+        let text = response
+            .text()
+            .await
+            .map_err(|error| AuthoringError::ForgeUnavailable(format!("read file: {error}")))?;
+        Ok(Some(text))
     }
 
     async fn open_pull_request(

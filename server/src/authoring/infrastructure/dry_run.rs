@@ -37,6 +37,7 @@ impl ContentForge for DryRunForge {
         file_path: &str,
         content: &str,
         message: &str,
+        _replaces: &str,
     ) -> Result<String, AuthoringError> {
         let subject = message.lines().next().unwrap_or_default();
         tracing::info!(
@@ -49,6 +50,11 @@ impl ContentForge for DryRunForge {
             "dry run — this WOULD have been committed to the content repository"
         );
         Ok("dry-run".to_owned())
+    }
+
+    /// Nothing was committed, so there is nothing to read back.
+    async fn read_file(&self, _branch: &str, _file_path: &str) -> Result<Option<String>, AuthoringError> {
+        Ok(None)
     }
 
     /// Nothing is opened, so there is nothing to point at. The stored request keeps its branch and
