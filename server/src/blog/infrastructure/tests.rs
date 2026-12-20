@@ -66,5 +66,28 @@ async fn the_watermark_advances_when_a_post_is_added() {
     assert_ne!(repo.version().await, before);
 
     let frozen = FileSystemBlogRepository::new(dir.path(), false);
-    assert_eq!(frozen.version().await, "static", "prod pins the listing");
+    assert_eq!(
+        frozen.version().await,
+        "static",
+        "prod over a directory that is not a checkout has nothing to follow"
+    );
+}
+
+/// In production the content root is a git-sync checkout, and a new post arrives as a new
+/// commit with no restart. The version is that commit, so the cached listing is rebuilt when
+/// it moves, as the catalog's is.
+#[tokio::test]
+async fn in_production_the_version_follows_the_checkout_commit() {
+    const SHA_A: &str = "1111111111111111111111111111111111111111";
+    const SHA_B: &str = "2222222222222222222222222222222222222222";
+    let dir = blog_dir();
+    let git = dir.path().join(".git");
+    std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(git.join("refs/heads/main"), format!("{SHA_A}\n")).unwrap();
+    let repo = FileSystemBlogRepository::new(dir.path(), false);
+
+    assert_eq!(repo.version().await, SHA_A);
+    std::fs::write(git.join("refs/heads/main"), format!("{SHA_B}\n")).unwrap();
+    assert_eq!(repo.version().await, SHA_B, "a new commit is a new version");
 }
