@@ -20,6 +20,7 @@ use axum::routing::get;
 
 use crate::catalog::application::Audiences;
 use crate::catalog::infrastructure::MountedSources;
+use crate::platform::file_body;
 
 const HTML_CACHE: &str = "public, max-age=60";
 const ASSET_CACHE: &str = "public, max-age=3600";
@@ -53,7 +54,8 @@ impl SimulatorRoutes {
 /// What a probe of one root yields: a servable file, or the redirect that teaches the browser
 /// the directory form. Typed because the handler branches on it (ADR-RS001).
 enum Resolved {
-    File(Vec<u8>, &'static str),
+    /// A file to stream: where it is, how long, and what it is.
+    File(PathBuf, u64, &'static str),
     TrailingSlashRedirect,
 }
 
@@ -74,17 +76,21 @@ async fn simulator(
             .await
     };
     match resolved {
-        Some(Resolved::File(bytes, content_type)) => {
+        Some(Resolved::File(path, len, content_type)) => {
             let cache = if content_type.starts_with("text/html") {
                 HTML_CACHE
             } else {
                 ASSET_CACHE
             };
+            let Ok(body) = file_body::streamed(&path, 0, len).await else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
                 .header(header::CACHE_CONTROL, HeaderValue::from_static(cache))
-                .body(Body::from(bytes))
+                .header(header::CONTENT_LENGTH, len)
+                .body(body)
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
         Some(Resolved::TrailingSlashRedirect) => {
@@ -127,10 +133,9 @@ fn resolve_in(root: &Path, rest: &str) -> Option<Resolved> {
     } else {
         return None;
     };
+    let len = file.metadata().ok()?.len();
     let content_type = content_type_of(&file);
-    std::fs::read(&file)
-        .ok()
-        .map(|bytes| Resolved::File(bytes, content_type))
+    Some(Resolved::File(file, len, content_type))
 }
 
 pub(crate) fn content_type_of(path: &Path) -> &'static str {

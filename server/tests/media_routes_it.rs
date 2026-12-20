@@ -77,6 +77,50 @@ async fn a_single_range_answers_206_with_content_range_and_the_same_cache() {
     assert_eq!(&body[..], b"<svg>");
 }
 
+/// A file is streamed in chunks rather than read whole, so a range deep inside a file several
+/// chunks long must still be exactly its bytes, with the length declared up front.
+#[tokio::test]
+async fn a_range_deep_in_a_large_file_is_exactly_its_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
+    fs::create_dir_all(dir.path().join("_media/dsa")).unwrap();
+    fs::write(dir.path().join("_media/dsa/clip.mp4"), &bytes).unwrap();
+    let app = common::app_over(dir.path());
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/media/dsa/clip.mp4")
+                .header(header::RANGE, "bytes=100000-249999")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.headers().get(header::CONTENT_LENGTH).unwrap(), "150000");
+    assert_eq!(
+        response.headers().get(header::CONTENT_RANGE).unwrap(),
+        "bytes 100000-249999/300000"
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], &bytes[100_000..250_000]);
+
+    let whole = app
+        .oneshot(
+            Request::builder()
+                .uri("/media/dsa/clip.mp4")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(whole.headers().get(header::CONTENT_LENGTH).unwrap(), "300000");
+    let body = whole.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body.len(), 300_000);
+}
+
 #[tokio::test]
 async fn traversal_out_of_the_media_root_is_a_404() {
     let dir = tempfile::tempdir().unwrap();

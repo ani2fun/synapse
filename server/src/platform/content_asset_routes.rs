@@ -37,6 +37,7 @@ use crate::catalog::domain::lesson_assets::is_public_image;
 use crate::catalog::http::routes::LiveCatalogService;
 use crate::catalog::infrastructure::MountedSources;
 use crate::identity::http::{LiveIdentityService, optional_user};
+use crate::platform::file_body;
 use crate::platform::simulator_routes::content_type_of;
 
 const PUBLIC_CACHE: &str = "public, max-age=60";
@@ -99,7 +100,8 @@ fn split(rest: &str) -> Option<(Vec<String>, &str, Kind)> {
 }
 
 enum Resolved {
-    File(Vec<u8>, &'static str),
+    /// A file to stream: where it is, how long, and what it is.
+    File(PathBuf, u64, &'static str),
     TrailingSlashRedirect,
 }
 
@@ -135,10 +137,9 @@ fn resolve_in(assets: &Path, file: &str, kind: Kind) -> Option<Resolved> {
     } else {
         return None;
     };
+    let len = file_path.metadata().ok()?.len();
     let content_type = content_type_of(&file_path);
-    std::fs::read(&file_path)
-        .ok()
-        .map(|bytes| Resolved::File(bytes, content_type))
+    Some(Resolved::File(file_path, len, content_type))
 }
 
 fn miss() -> Response {
@@ -194,12 +195,16 @@ async fn content_asset(
     let file = file.to_owned();
     let resolved = crate::platform::blocking::run_blocking(move || resolve_in(&assets, &file, kind)).await;
     match resolved {
-        Some(Resolved::File(bytes, content_type)) => Response::builder()
-            .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
-            .header(header::CACHE_CONTROL, HeaderValue::from_static(cache))
-            .body(Body::from(bytes))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+        Some(Resolved::File(path, len, content_type)) => match file_body::streamed(&path, 0, len).await {
+            Ok(body) => Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
+                .header(header::CACHE_CONTROL, HeaderValue::from_static(cache))
+                .header(header::CONTENT_LENGTH, len)
+                .body(body)
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+            Err(_) => miss(),
+        },
         Some(Resolved::TrailingSlashRedirect) => {
             match HeaderValue::from_str(&format!("/content-assets/{rest}/")) {
                 Ok(location) => Response::builder()
