@@ -87,7 +87,7 @@ fn to_error(error: &CanvasError) -> (StatusCode, Json<ApiError>) {
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ApiError {
                 error: "Canvas unavailable".to_owned(),
-                detail: Some(detail.clone()),
+                detail: crate::platform::error_text::internal("canvas store", detail),
                 hint: None,
             }),
         ),

@@ -150,7 +150,7 @@ pub fn to_error(error: &ContentError) -> (axum::http::StatusCode, ApiError) {
             StatusCode::INTERNAL_SERVER_ERROR,
             ApiError {
                 error: "Catalog IO error".to_owned(),
-                detail: Some(detail.clone()),
+                detail: crate::platform::error_text::internal("catalog files", detail),
                 hint: None,
             },
         ),
@@ -158,7 +158,7 @@ pub fn to_error(error: &ContentError) -> (axum::http::StatusCode, ApiError) {
             StatusCode::INTERNAL_SERVER_ERROR,
             ApiError {
                 error: "Catalog index invalid".to_owned(),
-                detail: Some(err.to_string()),
+                detail: crate::platform::error_text::internal("catalog index", err),
                 hint: None,
             },
         ),

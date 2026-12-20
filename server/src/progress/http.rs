@@ -85,7 +85,7 @@ fn store_error(error: &ProgressError) -> (StatusCode, Json<ApiError>) {
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(ApiError {
             error: "Progress unavailable".to_owned(),
-            detail: Some(error.to_string()),
+            detail: crate::platform::error_text::internal("progress store", error),
             hint: None,
         }),
     )

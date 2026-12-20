@@ -91,7 +91,11 @@ async fn backend_unavailable_is_503_and_failed_is_502() {
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(body["detail"].as_str().unwrap().contains("down"));
+    assert_eq!(body["detail"], synapse_server::platform::error_text::DETAIL);
+    assert!(
+        !body["detail"].as_str().unwrap().contains("down"),
+        "the cause stays in the log"
+    );
     assert!(body["hint"].as_str().unwrap().contains("TUTOR_URL"));
 
     let (status, _) = call(

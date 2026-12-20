@@ -116,11 +116,19 @@ pub fn to_error(error: &AuthoringError) -> Reject {
             (StatusCode::INTERNAL_SERVER_ERROR, "Editing is unavailable", None)
         }
     };
+    // The repository, the files and the store failing are ours: their causes name hosts, paths
+    // and tables. Every other variant is about the edit, and says what to fix.
+    let detail = match error {
+        AuthoringError::ForgeUnavailable(_)
+        | AuthoringError::ContentUnreadable(_)
+        | AuthoringError::StoreFailed(_) => crate::platform::error_text::internal("content editing", error),
+        _ => Some(error.to_string()),
+    };
     (
         status,
         Json(ApiError {
             error: message.to_owned(),
-            detail: Some(error.to_string()),
+            detail,
             hint: hint.map(str::to_owned),
         }),
     )
