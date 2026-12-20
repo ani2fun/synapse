@@ -67,6 +67,15 @@ fn app(issuer: &str) -> Router {
         "<svg xmlns='http://www.w3.org/2000/svg'><text>public figure</text></svg>",
     );
 
+    write(
+        &satellite.path().join("_simulators/private-sim/index.html"),
+        "<p>private widget</p>",
+    );
+    write(
+        &primary.path().join("_simulators/public-sim/index.html"),
+        "<p>public widget</p>",
+    );
+
     let mounted = MountedSources::new(vec![
         SourceRoot::new(PRIMARY_SOURCE_ID, primary.path()),
         SourceRoot::new("insight-earned", satellite.path()),
@@ -120,6 +129,20 @@ async fn get(app: Router, uri: &str, bearer: Option<&str>) -> (StatusCode, Value
 
 const PRIVATE_LESSON: &str = "/api/synapse/learn/dsa-guide-insight/sorting/selection-sort";
 const PUBLIC_LESSON: &str = "/api/synapse/learn/dsa/intro";
+
+/// A frame carries no bearer, so `/simulators` has nobody to check: it serves public sources only.
+#[tokio::test]
+async fn a_private_sources_simulators_are_not_served() {
+    let issuer = stub_realm().await;
+    let (status, _, text) = get(app(&issuer), "/simulators/public-sim/", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text.contains("public widget"));
+    let reader = mint(&issuer, "tester");
+    for bearer in [None, Some(reader.as_str())] {
+        let (status, _, _) = get(app(&issuer), "/simulators/private-sim/", bearer).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+}
 
 #[tokio::test]
 async fn a_private_lesson_answers_401_anonymous_403_unlisted_and_200_to_its_reader() {
