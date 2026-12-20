@@ -104,7 +104,7 @@ pub fn to_error(error: &AuthoringError) -> Reject {
         AuthoringError::SourceMoved(_) => (
             StatusCode::CONFLICT,
             "The page changed while you were editing",
-            Some("Copy your changes, reload the editor, and reapply them."),
+            Some("Reload the editor: your draft is kept, and you can compare it with the new page."),
         ),
         AuthoringError::ForgeUnavailable(_) => (
             StatusCode::BAD_GATEWAY,

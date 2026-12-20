@@ -21,7 +21,8 @@ import { signIn } from "../auth/store";
 import { lint } from "./lint";
 import type { Finding } from "./lint";
 import { ReviewDialog } from "./ReviewDialog";
-import { clearDraft, loadDraft, saveDraft, savedAgo } from "./draft";
+import type { Offer } from "./draft";
+import { clearDraft, loadDraft, offerFor, saveDraft, savedAgo } from "./draft";
 
 type Phase =
   | { kind: "loading" }
@@ -38,7 +39,7 @@ export function EditorPage() {
   const lessonPath = lessonPathFromUrl().join("/");
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [source, setSource] = useState<EditSource | null>(null);
-  const [restored, setRestored] = useState<number | null>(null);
+  const [offer, setOffer] = useState<Offer | null>(null);
 
   // The auth store starts `loading`; wait for it to resolve before deciding anything, so a signed-in
   // reload never flashes "sign in".
@@ -53,14 +54,10 @@ export function EditorPage() {
       try {
         const loaded = await api.editSource(lessonPath);
         if (!live) return;
+        // Before the editor mounts, so it never opens for a moment without the offer.
+        setOffer(offerFor(loadDraft(auth.me.username, lessonPath), loaded));
         setSource(loaded);
         setPhase({ kind: "editing" });
-        const draft = loadDraft(auth.me.username, lessonPath);
-        if (draft && draft.baseFingerprint === loaded.fingerprint && draft.source !== loaded.source) {
-          setRestored(draft.savedAt);
-        } else if (draft) {
-          clearDraft(auth.me.username, lessonPath); // stale — the page moved under it
-        }
       } catch (error) {
         if (!live) return;
         setPhase(phaseForError(error));
@@ -83,8 +80,8 @@ export function EditorPage() {
       username={auth.me.username}
       lessonPath={lessonPath}
       source={source}
-      restoredAt={restored}
-      onRestoreDismiss={() => setRestored(null)}
+      offer={offer}
+      onOfferSettled={() => setOffer(null)}
       onDone={(request) => setPhase({ kind: "done", request })}
     />
   );
@@ -117,8 +114,8 @@ interface EditorProps {
   username: string;
   lessonPath: string;
   source: EditSource;
-  restoredAt: number | null;
-  onRestoreDismiss: () => void;
+  offer: Offer | null;
+  onOfferSettled: () => void;
   onDone: (request: EditRequest) => void;
 }
 
@@ -130,6 +127,14 @@ function Editor(props: EditorProps) {
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const draftTimer = useRef<number | undefined>(undefined);
+  // What the text on screen was started from. A restored draft keeps its own, so if the page had
+  // moved on, the next visit still says so.
+  const base = useRef(props.source.fingerprint);
+  // Nothing can be typed while an earlier draft waits for an answer: there is one draft per page,
+  // so saving the new text would overwrite the old one before its author had decided.
+  const offered = props.offer !== null;
+  const offeredRef = useRef(offered);
+  offeredRef.current = offered;
 
   const findings = lint(props.source.source, text);
   const dirty = text !== props.source.source;
@@ -146,6 +151,7 @@ function Editor(props: EditorProps) {
         return;
       }
       handleRef.current = handle;
+      handle.setReadOnly(offeredRef.current);
       log.info(`edit: Monaco mounted for ${props.lessonPath}`);
     })();
     return () => {
@@ -155,24 +161,30 @@ function Editor(props: EditorProps) {
     };
   }, [props.lessonPath]);
 
+  useEffect(() => handleRef.current?.setReadOnly(offered), [offered]);
+
   // Autosave the draft, debounced. Cleared on a successful submit.
   useEffect(() => {
     if (!dirty) return;
     window.clearTimeout(draftTimer.current);
     draftTimer.current = window.setTimeout(() => {
-      saveDraft(props.username, props.lessonPath, text, props.source.fingerprint);
+      saveDraft(props.username, props.lessonPath, text, base.current);
       log.debug(`edit: draft saved (${text.length} bytes)`);
     }, DRAFT_DEBOUNCE_MS);
     return () => window.clearTimeout(draftTimer.current);
-  }, [text, dirty, props.username, props.lessonPath, props.source.fingerprint]);
+  }, [text, dirty, props.username, props.lessonPath]);
 
   const restore = () => {
-    const draft = loadDraft(props.username, props.lessonPath);
-    if (draft) {
-      handleRef.current?.setValue(draft.source);
-      setText(draft.source);
-    }
-    props.onRestoreDismiss();
+    if (!props.offer) return;
+    base.current = props.offer.draft.baseFingerprint;
+    handleRef.current?.setValue(props.offer.draft.source);
+    setText(props.offer.draft.source);
+    props.onOfferSettled();
+  };
+
+  const discard = () => {
+    clearDraft(props.username, props.lessonPath);
+    props.onOfferSettled();
   };
 
   const submit = async (summary: string) => {
@@ -206,13 +218,17 @@ function Editor(props: EditorProps) {
         findings={findings}
         onReview={() => setReviewing(true)}
       />
-      {props.restoredAt !== null && (
+      {props.offer && (
         <div class="edit-page__draft" role="status">
-          You have an unsaved draft from {savedAgo(props.restoredAt)}.
+          <span>
+            You have an unsaved draft from {savedAgo(props.offer.draft.savedAt)}.
+            {props.offer.moved &&
+              " The page has changed since you started it, so restoring it also undoes those changes. Compare both before you submit."}
+          </span>
           <button class="edit-page__draft-btn" onClick={restore}>
             Restore it
           </button>
-          <button class="edit-page__draft-btn edit-page__draft-btn--ghost" onClick={props.onRestoreDismiss}>
+          <button class="edit-page__draft-btn edit-page__draft-btn--ghost" onClick={discard}>
             Discard
           </button>
         </div>

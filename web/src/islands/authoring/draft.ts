@@ -4,9 +4,10 @@
 //
 // The draft is keyed by username AND lesson path, so one browser holds a separate draft for each
 // page a person is editing, and a draft can never surface under a different account. It carries
-// the fingerprint of the source it was started from, so a draft is only offered back when it
-// still applies — if the page moved on disk meanwhile, the stale draft is discarded rather than
-// reapplied over content it no longer matches.
+// the fingerprint of the source it was started from. If the page has moved on since, the draft is
+// still offered back, with a warning: it is somebody's writing, and the moment after "the page
+// changed while you were editing" is exactly when they come looking for it. Only its author throws
+// it away.
 
 import * as storage from "../../lib/storage";
 import * as log from "../../lib/log";
@@ -44,7 +45,25 @@ export function loadDraft(username: string, lessonPath: string): Draft | null {
   return null;
 }
 
-/** Drop the draft — on a successful submit, or when it no longer applies. */
+/** A draft waiting for its author to say what to do with it. */
+export interface Offer {
+  readonly draft: Draft;
+  /** The page has changed since the draft was started, so restoring it also puts back the old
+   *  version of whatever changed. */
+  readonly moved: boolean;
+}
+
+/** Whether to offer a saved draft over the page as it reads now. One that says the same as the page
+ *  has nothing to give back, whatever it was started from. */
+export function offerFor(
+  draft: Draft | null,
+  page: { readonly source: string; readonly fingerprint: string },
+): Offer | null {
+  if (draft === null || draft.source === page.source) return null;
+  return { draft, moved: draft.baseFingerprint !== page.fingerprint };
+}
+
+/** Drop the draft — on a successful submit, or when its author discards it. */
 export function clearDraft(username: string, lessonPath: string): void {
   storage.remove(key(username, lessonPath));
   log.debug(`draft: cleared for ${lessonPath}`);

@@ -90,4 +90,59 @@ test.describe("signed-in content edit — the full click-path", () => {
     await expect(page.locator(".edit-gate__title")).toContainText(/change (recorded|request)/i, { timeout: 30_000 });
     await expect(page.locator(".edit-gate__body")).toContainText(`edit/${USER}/`);
   });
+
+  // The moment after "the page changed while you were editing" is when a contributor comes looking
+  // for what they wrote. The page moving is simulated at the one endpoint that tells the editor so.
+  test("a draft survives the page changing under it, until it is discarded", async ({ page }) => {
+    const marker = `A draft from the e2e browser test, ${Date.now()}.`;
+    const path = LESSON.replace(/^\/synapse\//, "");
+    const stored = () => page.evaluate((key) => window.localStorage.getItem(key) ?? "", `content-draft:${USER}:${path}`);
+    const lines = page.locator(".edit-page__editor .view-lines");
+    const banner = page.locator(".edit-page__draft");
+    await page.goto("/");
+    await page.locator(".account-chip__signin").click();
+    await page.locator("#username").fill(USER);
+    await page.locator("#password").fill(PASS);
+    await page.locator("#kc-login").click();
+    await expect(page.locator(".account-chip__user")).toHaveText(`@${USER}`, { timeout: 30_000 });
+
+    await page.goto(`/edit/${path}`);
+    await expect(lines).toContainText("title:", { timeout: 30_000 });
+    await page.locator(".edit-page__editor .monaco-editor").click();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await page.keyboard.type(`\n\n${marker}\n`);
+    await expect.poll(stored).toContain(marker);
+
+    await page.route("**/api/edits/source**", async (route) => {
+      const response = await route.fetch();
+      const page = (await response.json()) as { source: string; fingerprint: string };
+      await route.fulfill({
+        response,
+        json: { ...page, source: `${page.source}\nA line somebody else added.\n`, fingerprint: "moved-on" },
+      });
+    });
+    await page.reload();
+    await expect(banner).toContainText("The page has changed since you started it");
+
+    // Typing waits for the answer: there is one draft per page, and this one is still undecided.
+    await expect(lines).toContainText("title:", { timeout: 30_000 });
+    await page.locator(".edit-page__editor .monaco-editor").click();
+    await page.keyboard.type("typed over the banner");
+    await expect(lines).not.toContainText("typed over the banner");
+
+    await banner.getByRole("button", { name: "Restore it" }).click();
+    await expect(banner).toHaveCount(0);
+    await page.locator(".edit-page__editor .monaco-editor").click();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await expect(lines).toContainText(marker);
+
+    // Still undecided between the two versions, so the next visit warns again.
+    await page.reload();
+    await expect(banner).toContainText("The page has changed since you started it");
+    await banner.getByRole("button", { name: "Discard" }).click();
+    expect(await stored()).toBe("");
+    await page.reload();
+    await expect(lines).toContainText("title:", { timeout: 30_000 });
+    await expect(banner).toHaveCount(0);
+  });
 });
