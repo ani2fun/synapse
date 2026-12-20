@@ -115,7 +115,11 @@ fn a_failed_store_is_500() {
     assert_eq!(body.error, "Submission store failed");
     assert_eq!(body.detail.as_deref(), Some(crate::platform::error_text::DETAIL));
     assert!(
-        !body.detail.unwrap().contains("connection reset"),
+        !body
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("connection reset"),
         "the cause stays in the log"
     );
     assert_eq!(body.hint, None);
