@@ -371,6 +371,43 @@ async fn views_pool(scope: &str) -> Option<(PgPool, String)> {
     Some((pool, namespace))
 }
 
+/// Views older than 13 months are deleted; a view inside the window is kept, however close to
+/// the edge.
+#[tokio::test]
+async fn views_older_than_thirteen_months_are_pruned() {
+    let Some((pool, ns)) = views_pool("prune").await else {
+        return;
+    };
+    let old = format!("{ns}/old");
+    let kept = format!("{ns}/kept");
+    for (path, age) in [
+        (&old, "14 months"),
+        (&old, "13 months 1 day"),
+        (&kept, "12 months 28 days"),
+    ] {
+        sqlx::query("insert into lesson_view (lesson_path, authed, viewed_at) values ($1, false, now() - $2::interval)")
+            .bind(path)
+            .bind(age)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let pruned = PostgresLessonViews::new(pool.clone()).prune().await.unwrap();
+
+    assert!(
+        pruned >= 2,
+        "both old views go, and maybe other old rows of a shared table: {pruned}"
+    );
+    let left: Vec<String> =
+        sqlx::query_scalar("select lesson_path from lesson_view where lesson_path like $1")
+            .bind(format!("{ns}/%"))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(left, vec![kept]);
+}
+
 #[tokio::test]
 async fn readership_counts_and_orders_by_views() {
     let Some((pool, ns)) = views_pool("views").await else {

@@ -1,5 +1,8 @@
 //! Upkeep that runs for as long as the server does.
 //!
+//! Two rounds run here. Abandoned submissions are settled every [`SWEEP_EVERY`], and lesson views
+//! past their retention are pruned every [`PRUNE_EVERY`].
+//!
 //! A submission is judged in a task detached from its request. A process that stops mid-judge (a
 //! rolling update, an eviction, an OOM kill, which sends no signal at all) takes that task with
 //! it, and the row stays `Judging` with nothing left to finish it. The reconciler settles such
@@ -18,6 +21,10 @@ pub const JUDGE_GRACE: chrono::Duration = chrono::Duration::minutes(15);
 /// How often the abandoned submissions are swept.
 pub const SWEEP_EVERY: Duration = Duration::from_mins(5);
 
+/// How often lesson views past their retention are pruned. Daily: the cut is in months, so a
+/// day's lag changes nothing, and one delete a day keeps each one small.
+pub const PRUNE_EVERY: Duration = Duration::from_hours(24);
+
 /// Run `round` now and then every `period`, for ever. A failed round is logged and the next one
 /// runs as usual: stale rows are a nuisance, a stopped sweep is a slow leak.
 pub async fn every<Round, Fut, Error>(what: &'static str, period: Duration, mut round: Round)
@@ -32,8 +39,8 @@ where
         ticks.tick().await;
         match round().await {
             Ok(0) => {}
-            Ok(settled) => {
-                tracing::info!(what, settled, "maintenance round settled rows");
+            Ok(rows) => {
+                tracing::info!(what, rows, "maintenance round changed rows");
             }
             Err(error) => {
                 tracing::warn!(what, %error, "maintenance round failed; the next one runs as usual");
