@@ -391,3 +391,37 @@ async fn pull_request_state_maps_every_forge_answer() {
         "a deleted PR is Missing"
     );
 }
+
+// ── addresses ────────────────────────────────────────────────────────────────
+
+#[test]
+fn every_segment_of_a_file_or_branch_is_encoded_on_its_own() {
+    let f = GitHubForge::at("https://ghe.example/api/v3/", REPO, "main", "t");
+    let url = f
+        .url(
+            &["contents", "book/two words #1?.md"],
+            &[("ref", "edit/ada/book")],
+        )
+        .unwrap();
+    assert_eq!(
+        url.as_str(),
+        "https://ghe.example/api/v3/repos/ani2fun/synapse-content/contents/book/two%20words%20%231%3F.md?ref=edit%2Fada%2Fbook"
+    );
+}
+
+#[tokio::test]
+async fn a_file_name_with_a_space_reaches_the_file() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/{REPO}/contents/book/two%20words.md")))
+        .and(query_param("ref", BRANCH))
+        .respond_with(ResponseTemplate::new(200).set_body_string("text"))
+        .mount(&server)
+        .await;
+
+    let text = forge(&server.uri())
+        .read_file(BRANCH, "book/two words.md")
+        .await
+        .unwrap();
+    assert_eq!(text.as_deref(), Some("text"));
+}
