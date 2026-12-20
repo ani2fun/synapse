@@ -71,7 +71,11 @@ impl FakeSource {
 }
 
 impl LessonSource for FakeSource {
-    async fn file_for(&self, _path: &[String]) -> Result<Option<LessonFile>, AuthoringError> {
+    async fn file_for(
+        &self,
+        _reader: &Username,
+        _path: &[String],
+    ) -> Result<Option<LessonFile>, AuthoringError> {
         Ok(self.0.lock().unwrap().clone().map(|source| LessonFile {
             source_id: PRIMARY_SOURCE_ID.to_owned(),
             file_path: FILE.to_owned(),

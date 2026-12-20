@@ -146,11 +146,11 @@ where
         editor: Option<&Editor>,
         lesson_path: &[String],
     ) -> Result<EditableSource, AuthoringError> {
-        self.authorize(editor).await?;
+        let username = self.authorize(editor).await?;
         let joined = lesson_path.join("/");
         let file = self
             .source
-            .file_for(lesson_path)
+            .file_for(&username, lesson_path)
             .await?
             .ok_or_else(|| AuthoringError::NotEditable(joined.clone()))?;
         let target = self.target_of(&file.source_id).await?;
@@ -196,7 +196,7 @@ where
         let joined = lesson_path.join("/");
         let file = self
             .source
-            .file_for(lesson_path)
+            .file_for(&username, lesson_path)
             .await?
             .ok_or_else(|| AuthoringError::NotEditable(joined.clone()))?;
 

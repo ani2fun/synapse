@@ -418,9 +418,10 @@ fn authoring_state(
         &cfg.content_repo_branch,
     );
     let service = ProposeEdit::new(
-        Arc::new(FsLessonSource::with_placements(
+        Arc::new(FsLessonSource::mounted(
             content.repository(cfg.auto_reload),
             content.placements.clone(),
+            content.audiences.clone(),
         )),
         Arc::clone(&editors),
         requests,
