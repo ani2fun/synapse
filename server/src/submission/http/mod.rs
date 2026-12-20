@@ -21,11 +21,12 @@ use synapse_shared::submission::{
 use uuid::Uuid;
 
 use crate::catalog::infrastructure::FileSystemContentRepository;
-use crate::execution::http::over_budget;
+use crate::execution::http::{not_admitted, over_budget};
 use crate::execution::infrastructure::GoJudgeRunner;
 use crate::identity::http::LiveIdentityService;
+use crate::platform::admission::Admission;
 use crate::platform::client_ip::{Peer, client_ip};
-use crate::platform::rate_limiter::RateLimiter;
+use crate::platform::rate_limiter::{RateLimiter, budget_key};
 use crate::submission::application::{SubmitSolution, Submitter};
 use crate::submission::domain::SubmissionId;
 use crate::submission::infrastructure::{
@@ -47,6 +48,8 @@ pub struct SubmissionRoutesState {
     pub submit: Arc<LiveSubmitSolution>,
     pub identity: Arc<LiveIdentityService>,
     pub limiter: Arc<RateLimiter>,
+    /// The sandbox queue runs wait in too: a submission runs every case of its suite there.
+    pub admission: Arc<Admission>,
 }
 
 type ApiResult<T> = Result<(StatusCode, Json<T>), (StatusCode, Json<ApiError>)>;
@@ -94,7 +97,8 @@ fn needs_token(verb: &str) -> (StatusCode, Json<ApiError>) {
     responses(
         (status = 202, description = "Stored; judging in background", body = SubmissionAcceptedDto),
         (status = 404, description = "Not a problem", body = ApiError),
-        (status = 429, description = "Over the submission budget", body = ApiError)
+        (status = 429, description = "Over the submission budget, or two already being judged", body = ApiError),
+        (status = 503, description = "The sandbox queue is full", body = ApiError)
     )
 )]
 pub(crate) async fn submit_solution(
@@ -107,6 +111,12 @@ pub(crate) async fn submit_solution(
         user_id: user.id.0,
         username: user.username,
     });
+    // A place in the sandbox queue, held until judging ends; the keys are the run gate's.
+    let key = match &submitter {
+        Some(s) => format!("auth:{}", s.user_id),
+        None => format!("anon:{}", budget_key(&client_ip(&headers, peer.0))),
+    };
+    let place = state.admission.admit(&key).map_err(not_admitted)?;
     // The rate-limit budget gate: signed-in meters per subject, anonymous per IP.
     let consumed = match &submitter {
         Some(s) => state.limiter.consume_authenticated(&s.user_id),
@@ -118,7 +128,7 @@ pub(crate) async fn submit_solution(
     tracing::info!(path = request.path.join("/"), "POST /api/submissions");
     match state
         .submit
-        .submit(request.path, request.language, request.source, submitter)
+        .submit(request.path, request.language, request.source, submitter, place)
         .await
     {
         Ok(id) => Ok((

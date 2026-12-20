@@ -185,16 +185,16 @@ fn needs_sign_in(verb: &str) -> (StatusCode, Json<ApiError>) {
     )
 }
 
-/// A run the sandbox has no room for. The caller's own limit is a 429 — theirs to wait out —
-/// and a full queue a 503, because nothing about this caller caused it.
-fn not_admitted(refused: Refused) -> (StatusCode, Json<ApiError>) {
+/// A run or a submission the sandbox has no room for. The caller's own limit is a 429 — theirs
+/// to wait out — and a full queue a 503, because nothing about this caller caused it.
+pub(crate) fn not_admitted(refused: Refused) -> (StatusCode, Json<ApiError>) {
     match refused {
         Refused::CallerBusy { limit } => (
             StatusCode::TOO_MANY_REQUESTS,
             Json(ApiError {
                 error: "Too many runs in flight".to_owned(),
                 detail: Some(format!(
-                    "You already have {limit} run(s) going — wait for one to finish."
+                    "You already have {limit} run(s) or submission(s) going — wait for one to finish."
                 )),
                 hint: None,
             }),

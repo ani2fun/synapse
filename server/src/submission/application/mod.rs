@@ -215,10 +215,13 @@ where
     }
 
     /// Store `Pending`, fire the judge as a detached task, answer immediately (the 202).
+    ///
+    /// `place` is held until judging ends, and dropped then: the edge's place in the sandbox
+    /// queue (`platform::admission`), which a submission occupies for every case it runs.
     // skip(source): the submitted solution is the user's, and large.
     #[tracing::instrument(
         name = "submission.submit",
-        skip(self, source, submitter),
+        skip(self, source, submitter, place),
         fields(lesson = %lesson_path.join("/"), %language, source_bytes = source.len())
     )]
     pub async fn submit(
@@ -227,6 +230,7 @@ where
         language: String,
         source: String,
         submitter: Option<Submitter>,
+        place: impl Send + 'static,
     ) -> Result<SubmissionId, SubmissionError> {
         self.authorize(submitter.as_ref()).await?;
         let joined = lesson_path.join("/");
@@ -251,7 +255,10 @@ where
         self.repo.save(&submission).await?;
         tracing::info!(%id, "submission stored — judging in background");
         let this = self.clone();
-        tokio::spawn(async move { this.judge_and_complete(submission, spec).await });
+        tokio::spawn(async move {
+            this.judge_and_complete(submission, spec).await;
+            drop(place);
+        });
         Ok(id)
     }
 
