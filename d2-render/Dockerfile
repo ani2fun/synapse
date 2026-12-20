@@ -15,7 +15,7 @@
 #
 # Not alpine: this stage is thrown away — the runtime below is distroless/static at ~33 MB — so a
 # smaller builder would buy CI pull time and pay for it in musl-vs-glibc differences.
-FROM golang:1.26.6-bookworm AS builder
+FROM golang:1.27.5-bookworm AS builder
 WORKDIR /build
 
 # Dependencies first, so a change to our own source does not re-download the module graph.
