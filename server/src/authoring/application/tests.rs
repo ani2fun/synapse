@@ -610,3 +610,25 @@ async fn a_dry_run_proposal_is_not_revised_once_a_real_forge_is_configured() {
         "the dry-run row is settled"
     );
 }
+
+// ── a source with no forge ────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_page_of_a_source_with_no_forge_is_not_editable() {
+    let h = harness_with(
+        FakeSource::holding_in(ORIGINAL, fakes::LOCAL_ONLY),
+        fakes::FakeForge::default(),
+        &["ani2fun"],
+    );
+
+    let read = h.service.source_for(Some(&ani2fun()), &page()).await.unwrap_err();
+    let submit = h
+        .service
+        .propose(Some(&ani2fun()), &page(), EDITED, &base(), None)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(read, AuthoringError::NotEditable(_)), "{read:?}");
+    assert!(matches!(submit, AuthoringError::NotEditable(_)), "{submit:?}");
+    assert_eq!(h.forge.commit_count(), 0);
+}

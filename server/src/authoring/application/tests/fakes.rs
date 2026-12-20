@@ -21,6 +21,8 @@ use crate::identity::domain::Username;
 pub const PAGE: &str = "system-design-from-first-principles/foundations/thinking-in-tradeoffs";
 pub const FILE: &str = "system-design-from-first-principles/01-foundations/01-thinking-in-tradeoffs.md";
 pub const ORIGINAL: &str = "---\ntitle: Thinking in Tradeoffs\n---\n\nThe original prose.\n";
+/// A source with no repository behind it, so no forge.
+pub const LOCAL_ONLY: &str = "local-notes";
 pub const EDITED: &str = "---\ntitle: Thinking in Tradeoffs\n---\n\nThe sharpened prose.\n";
 
 pub fn page() -> Vec<String> {
@@ -55,14 +57,18 @@ pub fn revision(prose: &str) -> String {
 
 // ── the lesson source ─────────────────────────────────────────────────────────
 
-pub struct FakeSource(Mutex<Option<String>>);
+pub struct FakeSource(Mutex<Option<String>>, &'static str);
 
 impl FakeSource {
     pub fn holding(source: &str) -> Self {
-        Self(Mutex::new(Some(source.to_owned())))
+        Self(Mutex::new(Some(source.to_owned())), PRIMARY_SOURCE_ID)
     }
     pub fn missing() -> Self {
-        Self(Mutex::new(None))
+        Self(Mutex::new(None), PRIMARY_SOURCE_ID)
+    }
+    /// The file, served from a source other than the primary one.
+    pub fn holding_in(source: &str, source_id: &'static str) -> Self {
+        Self(Mutex::new(Some(source.to_owned())), source_id)
     }
     /// Simulate the file moving under an open editor (a merge landing, git-sync advancing).
     pub fn moves_to(&self, source: &str) {
@@ -77,7 +83,7 @@ impl LessonSource for FakeSource {
         _path: &[String],
     ) -> Result<Option<LessonFile>, AuthoringError> {
         Ok(self.0.lock().unwrap().clone().map(|source| LessonFile {
-            source_id: PRIMARY_SOURCE_ID.to_owned(),
+            source_id: self.1.to_owned(),
             file_path: FILE.to_owned(),
             source,
         }))
@@ -366,8 +372,9 @@ pub struct OneForge<F>(Arc<F>, ForgeTarget);
 impl<F: ContentForge> Forges for OneForge<F> {
     type Forge = Arc<F>;
 
-    async fn target_for(&self, _source_id: &str) -> Option<ForgeTarget> {
-        Some(self.1.clone())
+    /// The primary source has a forge; a local-only source has none.
+    async fn target_for(&self, source_id: &str) -> Option<ForgeTarget> {
+        (source_id != LOCAL_ONLY).then(|| self.1.clone())
     }
 
     /// Only the configured repository has a forge.

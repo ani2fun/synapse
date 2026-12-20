@@ -101,11 +101,14 @@ where
             .ok_or_else(|| AuthoringError::ContentUnreadable(format!("no forge configured for '{repo}'")))
     }
 
-    /// Where a source's edits go.
-    async fn target_of(&self, source_id: &str) -> Result<ForgeTarget, AuthoringError> {
-        self.forges.target_for(source_id).await.ok_or_else(|| {
-            AuthoringError::ContentUnreadable(format!("no forge configured for source '{source_id}'"))
-        })
+    /// Where edits to a lesson of this source go. A source with no forge (a folder that is not a
+    /// repository) serves pages nobody can propose a change to: not editable, like a page the
+    /// library does not serve.
+    async fn target_of(&self, source_id: &str, lesson_path: &str) -> Result<ForgeTarget, AuthoringError> {
+        self.forges
+            .target_for(source_id)
+            .await
+            .ok_or_else(|| AuthoringError::NotEditable(lesson_path.to_owned()))
     }
 
     pub fn new(source: Arc<Source>, editors: Arc<Editors>, repo: Arc<Repo>, forges: Arc<Forge>) -> Self {
@@ -170,7 +173,7 @@ where
             .file_for(&username, lesson_path)
             .await?
             .ok_or_else(|| AuthoringError::NotEditable(joined.clone()))?;
-        let target = self.target_of(&file.source_id).await?;
+        let target = self.target_of(&file.source_id, &joined).await?;
         let base = self.base_for(username.as_str(), &joined, &file).await?;
         let proposal = match base.open.filter(|_| base.from_proposal) {
             Some(request) => Some(Proposal {
@@ -371,7 +374,7 @@ where
         replaces: &str,
     ) -> Result<Proposal, AuthoringError> {
         let file_path = file.file_path.as_str();
-        let target = self.target_of(&file.source_id).await?;
+        let target = self.target_of(&file.source_id, lesson_path).await?;
         let forge = self.forge_at(&target.repo).await?;
         let attempt = self
             .repo
