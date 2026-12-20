@@ -57,15 +57,37 @@ impl GitHubForge {
         }
     }
 
-    fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        self.accepting(method, path, "application/vnd.github+json")
+    /// An address under this repository: `/repos/<owner>/<name>/` and then `rest`. Each part is
+    /// split at `/` and every segment is percent-encoded on its own, because a file or branch name
+    /// may hold a space, `#` or `?`, while the `/` between its folders is a separator GitHub must
+    /// see as one.
+    fn url(&self, rest: &[&str], query: &[(&str, &str)]) -> Result<reqwest::Url, AuthoringError> {
+        let unusable = |why: String| {
+            AuthoringError::ForgeUnavailable(format!("the API origin '{}' {why}", self.api_base))
+        };
+        let mut url = reqwest::Url::parse(&self.api_base)
+            .map_err(|error| unusable(format!("is not a URL: {error}")))?;
+        url.path_segments_mut()
+            .map_err(|()| unusable("cannot take a path".to_owned()))?
+            .pop_if_empty()
+            .push("repos")
+            .extend(self.repo.split('/'))
+            .extend(rest.iter().flat_map(|part| part.split('/')));
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        Ok(url)
+    }
+
+    fn request(&self, method: reqwest::Method, url: reqwest::Url) -> reqwest::RequestBuilder {
+        self.accepting(method, url, "application/vnd.github+json")
     }
 
     /// A request for one media type. `RequestBuilder::header` appends, so the type is set once
     /// here rather than overridden later.
-    fn accepting(&self, method: reqwest::Method, path: &str, accept: &str) -> reqwest::RequestBuilder {
+    fn accepting(&self, method: reqwest::Method, url: reqwest::Url, accept: &str) -> reqwest::RequestBuilder {
         self.client
-            .request(method, format!("{}{path}", self.api_base))
+            .request(method, url)
             .bearer_auth(&self.token)
             .header(reqwest::header::ACCEPT, accept)
             .header(reqwest::header::USER_AGENT, USER_AGENT)
@@ -85,9 +107,9 @@ impl GitHubForge {
 
     /// The head sha of a branch; `None` when the ref does not exist yet.
     async fn head_of(&self, branch: &str) -> Result<Option<String>, AuthoringError> {
-        let path = format!("/repos/{}/git/ref/heads/{branch}", self.repo);
+        let url = self.url(&["git/ref/heads", branch], &[])?;
         let response = self
-            .send(self.request(reqwest::Method::GET, &path), "read branch")
+            .send(self.request(reqwest::Method::GET, url), "read branch")
             .await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
@@ -103,7 +125,7 @@ impl GitHubForge {
             .head_of(&self.base_branch)
             .await?
             .ok_or_else(|| AuthoringError::ForgeUnavailable(format!("no '{}' branch", self.base_branch)))?;
-        let path = format!("/repos/{}/git/refs", self.repo);
+        let url = self.url(&["git/refs"], &[])?;
         let ref_name = format!("refs/heads/{branch}");
         let payload = CreateRef {
             ref_name: &ref_name,
@@ -111,7 +133,7 @@ impl GitHubForge {
         };
         let response = self
             .send(
-                self.request(reqwest::Method::POST, &path).json(&payload),
+                self.request(reqwest::Method::POST, url).json(&payload),
                 "create branch",
             )
             .await?;
@@ -124,9 +146,9 @@ impl GitHubForge {
 
     /// The blob sha of a file on a branch; `None` when the file is not there.
     async fn blob_sha(&self, branch: &str, file_path: &str) -> Result<Option<String>, AuthoringError> {
-        let path = format!("/repos/{}/contents/{file_path}?ref={branch}", self.repo);
+        let url = self.url(&["contents", file_path], &[("ref", branch)])?;
         let response = self
-            .send(self.request(reqwest::Method::GET, &path), "read file")
+            .send(self.request(reqwest::Method::GET, url), "read file")
             .await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
@@ -137,12 +159,10 @@ impl GitHubForge {
 
     /// The still-open pull request whose head is `branch`, if any.
     async fn open_pull_for(&self, branch: &str) -> Result<Option<PullRequestRef>, AuthoringError> {
-        let path = format!(
-            "/repos/{}/pulls?state=open&head={}:{branch}",
-            self.repo, self.owner
-        );
+        let head = format!("{}:{branch}", self.owner);
+        let url = self.url(&["pulls"], &[("state", "open"), ("head", &head)])?;
         let response = self
-            .send(self.request(reqwest::Method::GET, &path), "list pull requests")
+            .send(self.request(reqwest::Method::GET, url), "list pull requests")
             .await?;
         let body: Vec<PullResponse> = decode(response, "list pull requests").await?;
         Ok(body.first().map(|pull| PullRequestRef {
@@ -190,10 +210,10 @@ impl ContentForge for GitHubForge {
             branch,
             sha: current.as_deref(),
         };
-        let path = format!("/repos/{}/contents/{file_path}", self.repo);
+        let url = self.url(&["contents", file_path], &[])?;
         let response = self
             .send(
-                self.request(reqwest::Method::PUT, &path).json(&payload),
+                self.request(reqwest::Method::PUT, url).json(&payload),
                 "commit file",
             )
             .await?;
@@ -208,10 +228,10 @@ impl ContentForge for GitHubForge {
     }
 
     async fn read_file(&self, branch: &str, file_path: &str) -> Result<Option<String>, AuthoringError> {
-        let path = format!("/repos/{}/contents/{file_path}?ref={branch}", self.repo);
+        let url = self.url(&["contents", file_path], &[("ref", branch)])?;
         // The raw media type answers with the file's bytes, whatever their size; the JSON one
         // leaves `content` empty past 1 MB.
-        let request = self.accepting(reqwest::Method::GET, &path, "application/vnd.github.raw+json");
+        let request = self.accepting(reqwest::Method::GET, url, "application/vnd.github.raw+json");
         let response = self.send(request, "read file").await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
@@ -238,10 +258,10 @@ impl ContentForge for GitHubForge {
             base: &self.base_branch,
             body,
         };
-        let path = format!("/repos/{}/pulls", self.repo);
+        let url = self.url(&["pulls"], &[])?;
         let response = self
             .send(
-                self.request(reqwest::Method::POST, &path).json(&payload),
+                self.request(reqwest::Method::POST, url).json(&payload),
                 "open pull request",
             )
             .await?;
@@ -268,9 +288,10 @@ impl ContentForge for GitHubForge {
     }
 
     async fn pull_request_state(&self, number: u64) -> Result<ForgePrState, AuthoringError> {
-        let path = format!("/repos/{}/pulls/{number}", self.repo);
+        let number = number.to_string();
+        let url = self.url(&["pulls", &number], &[])?;
         let response = self
-            .send(self.request(reqwest::Method::GET, &path), "read pull request")
+            .send(self.request(reqwest::Method::GET, url), "read pull request")
             .await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(ForgePrState::Missing);
