@@ -32,6 +32,7 @@ use synapse_server::identity::application::IdentityService;
 use synapse_server::identity::domain::Username;
 use synapse_server::identity::http::IdentityRoutesState;
 use synapse_server::identity::infrastructure::{JwksTokenVerifier, KeycloakAdminClient};
+use synapse_server::maintenance;
 use synapse_server::notes::PostgresNoteStore;
 use synapse_server::platform::admission::Admission;
 use synapse_server::platform::rate_limiter::{RateLimitBucket, RateLimiter};
@@ -46,11 +47,6 @@ use synapse_server::tutoring::application::TutoringService;
 use synapse_server::tutoring::http::TutorRoutesState;
 use synapse_server::tutoring::infrastructure::OllamaTutorClient;
 use tracing_subscriber::EnvFilter;
-
-/// How long a submission may sit unfinished before a restart declares it dead. Comfortably
-/// above the judge's worst case (go-judge caps a run at 100s, suites are small), so the sweep
-/// can never steal a run that is genuinely still going.
-const JUDGE_GRACE: chrono::Duration = chrono::Duration::minutes(15);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -112,14 +108,7 @@ async fn main() -> anyhow::Result<()> {
         cfg.auto_reload,
     )));
 
-    // Reconcile before serving: a previous process may have died mid-judge, and its rows would
-    // otherwise stay unfinished forever (the in-task backstop went down with it). The grace
-    // window must clear the slowest realistic suite so a restart never fails a run another
-    // replica is still working on.
-    if let Err(error) = submit.reconcile_unfinished(JUDGE_GRACE).await {
-        // Degraded, not fatal: stale rows are a nuisance, an unservable site is an outage.
-        tracing::warn!(%error, "could not reconcile unfinished submissions at boot");
-    }
+    sweep_abandoned_submissions(&submit);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -305,6 +294,20 @@ fn spawn_content_sync(
         sync,
         Duration::from_secs(cfg.content_sync_seconds),
         trigger,
+    ));
+}
+
+/// A process that stopped mid-judge leaves its rows unfinished, and so may this one: the sweep
+/// settles them at boot and then every few minutes.
+fn sweep_abandoned_submissions(submit: &Arc<synapse_server::submission::http::LiveSubmitSolution>) {
+    let sweeping = Arc::clone(submit);
+    tokio::spawn(maintenance::every(
+        "reconcile unfinished submissions",
+        maintenance::SWEEP_EVERY,
+        move || {
+            let submit = Arc::clone(&sweeping);
+            async move { submit.reconcile_unfinished(maintenance::JUDGE_GRACE).await }
+        },
     ));
 }
 

@@ -283,15 +283,15 @@ where
         self.repo.delete_all_for(user_id).await
     }
 
-    /// Boot-time reconciliation: complete every row left unfinished by a process that died.
+    /// Reconciliation: complete every row left unfinished by a process that died.
     ///
     /// `judge_and_complete`'s backstop covers judging *failures*, but it runs inside the
     /// detached task — kill the process (a rolling update, an eviction, an OOM) and the task
     /// vanishes mid-flight, leaving the row `Judging` with nothing left to finish it. Nothing
     /// else sweeps them, so the client polls a row that will never terminate.
     ///
-    /// Called once at startup. `older_than` must exceed the slowest realistic judge run, or a
-    /// restart would fail a suite that a *different* replica is still legitimately running.
+    /// Called at boot and then periodically (`maintenance::every`). `older_than` must exceed the
+    /// slowest realistic judge run, or a sweep would fail a suite still legitimately running.
     /// Returns how many rows were healed.
     pub async fn reconcile_unfinished(&self, older_than: Duration) -> Result<usize, SubmissionError> {
         let stale = self.repo.unfinished_before(Utc::now() - older_than).await?;

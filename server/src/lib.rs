@@ -12,6 +12,7 @@ pub mod execution;
 pub mod identity;
 pub mod insights;
 pub mod listen;
+pub mod maintenance;
 pub mod notes;
 pub mod platform;
 pub mod progress;
