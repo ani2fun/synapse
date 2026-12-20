@@ -129,6 +129,47 @@ async fn a_caller_supplied_request_id_is_preserved_end_to_end() {
     );
 }
 
+/// A caller's id is kept only when it is short and plain. Anything else would be written into
+/// every log line of the request and echoed back, so a 4 KiB id, or one carrying spaces, quotes
+/// or control characters, is replaced by a fresh one rather than trusted.
+#[tokio::test]
+async fn an_unusable_caller_request_id_is_replaced_by_a_fresh_one() {
+    let long = "a".repeat(65);
+    for supplied in [long.as_str(), "two words", "quote\"d", "tab\tbed"] {
+        let (_status, headers, logs) = traced(
+            Request::builder()
+                .uri("/api/health")
+                .header("x-request-id", supplied)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+
+        let id = headers.get("x-request-id").unwrap().to_str().unwrap().to_owned();
+        assert_ne!(id, supplied, "an unusable id must not be echoed: {supplied:?}");
+        assert_eq!(id.len(), 36, "a fresh uuid replaces it: {id:?}");
+        assert!(
+            !logs.contains(supplied),
+            "an unusable id must not reach the logs: {supplied:?}"
+        );
+        assert!(logs.contains(&id), "the fresh id reaches the span:\n{logs}");
+    }
+}
+
+#[tokio::test]
+async fn a_caller_request_id_of_the_longest_allowed_length_is_kept() {
+    let supplied = format!("{}-_.:", "a".repeat(59));
+    let (_status, headers, _logs) = traced(
+        Request::builder()
+            .uri("/api/health")
+            .header("x-request-id", supplied.as_str())
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(headers.get("x-request-id").unwrap().to_str().unwrap(), supplied);
+}
+
 /// Cardinality guard, stated precisely.
 ///
 /// The invariant is about the `http` span specifically: its `path` is the MATCHED ROUTE, so
