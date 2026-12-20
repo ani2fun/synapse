@@ -22,6 +22,12 @@ name: audit
 #
 # `check advisories` rather than `check`: the other three would only ever repeat
 # what the push already proved.
+#
+# The same clock covers the two other trees that ship: the page tier's npm
+# packages (`npm audit`) and d2-render's Go modules (`govulncheck`). Neither has
+# a gate on push, and both advisory databases move on their own just as RustSec
+# does. govulncheck reports only what the code can actually reach, which is what
+# found goldmark's XSS under d2's markdown labels.
 
 on:
   schedule:
@@ -47,3 +53,33 @@ jobs:
           # they do for ci.yml's supply-chain job — the two must not drift into
           # auditing different graphs.
           command: check advisories
+
+  npm:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # Production dependencies only: the image ships the pruned node_modules,
+      # and vitest or the type checker never reach it. The lock file is all npm
+      # audit reads, so nothing is installed.
+      - name: npm audit (web)
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=moderate
+
+  go:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: d2-render/go.mod
+          cache-dependency-path: d2-render/go.sum
+      # Pinned, so a new govulncheck release cannot change what fails here
+      # without a commit that says so.
+      - name: govulncheck (d2-render)
+        working-directory: d2-render
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
