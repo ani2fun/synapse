@@ -37,6 +37,16 @@ async fn read_fetches_one_post_and_unknown_is_not_found() {
 }
 
 #[tokio::test]
+async fn a_draft_is_not_readable_by_its_name() {
+    let dir = blog_dir();
+    let repo = FileSystemBlogRepository::new(dir.path(), true);
+    assert_eq!(
+        repo.read("_draft").await.unwrap_err(),
+        BlogError::NotFound("_draft".to_owned())
+    );
+}
+
+#[tokio::test]
 async fn a_traversal_shaped_slug_never_escapes_the_blog_dir() {
     let dir = blog_dir();
     let repo = FileSystemBlogRepository::new(dir.path(), true);
