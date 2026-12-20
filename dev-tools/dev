@@ -133,6 +133,9 @@ fi
 # That material is PRIVATE even here: only these readers see it, signed in, behind the same lock a
 # private satellite carries. An anonymous visitor to the dev server never does.
 export SYNAPSE_LOCAL_ONLY_READERS="${SYNAPSE_LOCAL_ONLY_READERS-ani2fun,tester,test1}"
+# The dev realm's admin. The server's own default is nobody, so a deployment that forgets
+# ADMIN_USERS has no admin rather than a stranger's GitHub handle as one.
+export ADMIN_USERS="${ADMIN_USERS-tester}"
 cargo build -p synapse-server --features render-local-only --quiet
 ./target/debug/synapse-server &
 SERVER_PID=$!

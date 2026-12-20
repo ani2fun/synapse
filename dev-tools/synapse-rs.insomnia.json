@@ -545,7 +545,7 @@
       "_type": "request_group",
       "parentId": "wrk_synapse_rs",
       "name": "admin",
-      "description": "The allowlist panel's API (step 21). Admin-gated per call: ADMIN_USERS config (dev default 'tester'), compared lowercase against the verifier's canonical username. MeDto.admin is UX only."
+      "description": "The allowlist panel's API (step 21). Admin-gated per call: ADMIN_USERS config (nobody by default; dev-tools/dev and e2e-auth set 'tester'), compared lowercase against the verifier's canonical username. MeDto.admin is UX only."
     },
     {
       "_id": "req_admin_list",
