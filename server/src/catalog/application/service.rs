@@ -2,9 +2,11 @@
 //! version-gated index cache.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use synapse_shared::execution::TestSpec;
 use tokio::sync::{Mutex, RwLock};
+use tokio::time::Instant;
 
 use crate::catalog::application::content_repository::{ContentError, ContentRepository};
 use crate::catalog::application::content_sources::{Audience, Audiences, Placements, Viewer};
@@ -44,7 +46,15 @@ pub struct CatalogService<R> {
     /// its own full rebuild, reading every body in the catalog again. Measured: five concurrent
     /// readers after one invalidation cost five rebuilds, not one, and the pod has a single CPU.
     rebuilding: Mutex<()>,
+    /// The version whose rebuild last failed, when, and why. Until it is a [`RETRY_FAILED`] old,
+    /// that version is not walked again: a broken primary costs one walk a minute, not one per
+    /// request, and readers get the last good snapshot meanwhile.
+    failed: RwLock<Option<(String, Instant, ContentError)>>,
 }
+
+/// How long a failed rebuild is trusted before the same version is walked again. Short, because
+/// a failure can be passing — a checkout read halfway through its swap.
+pub const RETRY_FAILED: Duration = Duration::from_mins(1);
 
 impl<R: ContentRepository> CatalogService<R> {
     /// The single-checkout deployment: no satellites, so no placements.
@@ -59,6 +69,7 @@ impl<R: ContentRepository> CatalogService<R> {
             audiences: Audiences::default(),
             cache: RwLock::new(None),
             rebuilding: Mutex::new(()),
+            failed: RwLock::new(None),
         }
     }
 
@@ -308,6 +319,9 @@ impl<R: ContentRepository> CatalogService<R> {
         if let Some(fresh) = self.cached(&version).await {
             return Ok(fresh);
         }
+        if let Some(error) = self.recently_failed(&version).await {
+            return self.any_cached().await.ok_or(error);
+        }
 
         // One rebuild at a time — and a caller that loses the race does NOT queue behind it. The
         // previous snapshot is still correct content, one version behind, and it is only ever the
@@ -328,7 +342,7 @@ impl<R: ContentRepository> CatalogService<R> {
             let version = self.version().await;
             return match self.cached(&version).await {
                 Some(built) => Ok(built),
-                None => self.rebuild(version).await,
+                None => self.rebuild_or_keep(version).await,
             };
         };
 
@@ -336,7 +350,31 @@ impl<R: ContentRepository> CatalogService<R> {
         if let Some(fresh) = self.cached(&version).await {
             return Ok(fresh);
         }
-        self.rebuild(version).await
+        self.rebuild_or_keep(version).await
+    }
+
+    /// Why `version` failed to build, if it did less than [`RETRY_FAILED`] ago.
+    async fn recently_failed(&self, version: &str) -> Option<ContentError> {
+        self.failed
+            .read()
+            .await
+            .as_ref()
+            .filter(|(failed, at, _)| failed == version && at.elapsed() < RETRY_FAILED)
+            .map(|(_, _, error)| error.clone())
+    }
+
+    /// Rebuild; on failure keep serving the last good snapshot, and remember the failure so the
+    /// next requests do not walk the same broken content again. The caller holds `rebuilding`.
+    async fn rebuild_or_keep(&self, version: String) -> Result<Arc<Snapshot>, ContentError> {
+        match self.rebuild(version.clone()).await {
+            Ok(snapshot) => Ok(snapshot),
+            Err(error) => {
+                let stale = self.any_cached().await;
+                tracing::error!(%error, %version, serving_stale = stale.is_some(), "catalog: rebuild failed");
+                *self.failed.write().await = Some((version, Instant::now(), error.clone()));
+                stale.ok_or(error)
+            }
+        }
     }
 
     /// What the snapshot is keyed on: the content version AND where each source is placed.

@@ -384,3 +384,70 @@ fn a_synthesized_category_is_upgraded_by_a_later_real_declaration() {
     assert_eq!(category.order, Some(6));
     assert_eq!(category.entries.len(), 2);
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A BROKEN SOURCE
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Two lessons that both slug to `intro` — an authoring bug the walk refuses.
+fn clashing_lessons() -> Vec<crate::catalog::domain::content_tree::ContentEntry> {
+    vec![file("01-intro.md"), file("02-intro.md")]
+}
+
+#[test]
+fn a_satellite_whose_walk_fails_is_left_out_and_named() {
+    let spine = collection(
+        "main",
+        vec![book_dir("01-dsa", meta("dsa", None), vec![file("01-a.md")])],
+    );
+    let broken = book_source("broken", meta("broken", None), clashing_lessons());
+
+    let walk = assemble(&[spine, broken], &[at(&[], "broken", None)]).unwrap();
+
+    assert!(walk.lesson_files.contains_key("dsa"), "the spine still serves");
+    assert!(!walk.lesson_files.contains_key("broken"));
+    let [CatalogWarning::SourceSkipped { source_id, error }] = &walk.warnings[..] else {
+        panic!("expected one SourceSkipped, got {:?}", walk.warnings);
+    };
+    assert_eq!(source_id, "broken");
+    assert!(error.contains("intro"), "{error}");
+}
+
+#[test]
+fn the_primary_whose_walk_fails_is_still_an_error() {
+    let spine = collection(
+        "main",
+        vec![book_dir("01-dsa", meta("dsa", None), clashing_lessons())],
+    );
+    let satellite = book_source("java", meta("java", None), vec![file("01-a.md")]);
+
+    let result = assemble(&[spine, satellite], &[at(&[], "java", None)]);
+
+    assert!(
+        matches!(result, Err(SynapseContentError::DuplicateLessonSlug { .. })),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn what_the_adapter_could_not_read_is_named_and_the_rest_of_the_source_served() {
+    use crate::catalog::domain::content_tree::Unreadable;
+
+    let mut satellite = book_source("java", meta("java", None), vec![file("01-a.md")]);
+    satellite.unreadable.push(Unreadable {
+        path: "02-b.md".to_owned(),
+        reason: "stream did not contain valid UTF-8".to_owned(),
+    });
+
+    let walk = assemble(&[collection("main", vec![]), satellite], &[at(&[], "java", None)]).unwrap();
+
+    assert_eq!(walk.lesson_files["java"].len(), 1);
+    assert_eq!(
+        walk.warnings,
+        vec![CatalogWarning::Unreadable {
+            source_id: "java".to_owned(),
+            path: "02-b.md".to_owned(),
+            reason: "stream did not contain valid UTF-8".to_owned(),
+        }]
+    );
+}

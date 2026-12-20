@@ -62,6 +62,7 @@ pub(super) fn collection(id: &str, children: Vec<ContentEntry>) -> SourceTree {
         book_meta: None,
         category_meta: None,
         children,
+        unreadable: Vec::new(),
     }
 }
 
@@ -72,6 +73,7 @@ pub(super) fn book_source(id: &str, meta: BookMeta, children: Vec<ContentEntry>)
         book_meta: Some(meta),
         category_meta: None,
         children,
+        unreadable: Vec::new(),
     }
 }
 

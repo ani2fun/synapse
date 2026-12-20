@@ -121,6 +121,26 @@ fn warning_to_dto(warning: &CatalogWarning) -> CatalogWarningDto {
                 "{source_id}: “{path}” is not a chapter, and nothing under it is in the library. A directory name may hold only letters, digits, - and _ once its order prefix is off; rename it and push."
             ),
         },
+        CatalogWarning::Unreadable {
+            source_id,
+            path,
+            reason,
+        } => CatalogWarningDto {
+            kind: "unreadable".to_owned(),
+            slug: None,
+            sources: vec![source_id.clone()],
+            detail: format!(
+                "{source_id}: “{path}” could not be read ({reason}) and is not in the library. A lesson must be UTF-8 text; save it as UTF-8 and push."
+            ),
+        },
+        CatalogWarning::SourceSkipped { source_id, error } => CatalogWarningDto {
+            kind: "sourceSkipped".to_owned(),
+            slug: None,
+            sources: vec![source_id.clone()],
+            detail: format!(
+                "{source_id} is left out of the library: {error}. Every other source is served; fix the repository and push."
+            ),
+        },
     }
 }
 

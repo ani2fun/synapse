@@ -460,3 +460,40 @@ fn not_a_checkout_or_garbage_degrades_to_static() {
     write(&tmp.path().join(".git/HEAD"), "not a sha at all\n");
     assert_eq!(read_commit_sha(tmp.path()), "static");
 }
+
+// ── what cannot be read ───────────────────────────────────────────────────────
+
+/// A lesson that is not UTF-8 used to fail the whole load, and with it every book in every source.
+/// Now it alone is absent, and the warning names it.
+#[tokio::test]
+async fn a_lesson_that_is_not_utf8_is_left_out_and_named() {
+    let main = tempfile::tempdir().unwrap();
+    let java = tempfile::tempdir().unwrap();
+    seed_content(main.path());
+    write(&java.path().join("book.json"), r#"{"slug":"java"}"#);
+    write(&java.path().join("01-first-steps/01-intro.md"), "hello");
+    fs::write(java.path().join("01-first-steps/02-latin1.md"), b"caf\xe9").unwrap();
+
+    let repo = FileSystemContentRepository::over(
+        vec![
+            SourceRoot::new(PRIMARY_SOURCE_ID, main.path()),
+            SourceRoot::new("java", java.path()),
+        ],
+        true,
+    );
+    let sources = repo.load_sources().await.unwrap();
+
+    let satellite = sources.iter().find(|s| s.id == "java").unwrap();
+    assert_eq!(satellite.unreadable.len(), 1);
+    assert_eq!(satellite.unreadable[0].path, "01-first-steps/02-latin1.md");
+    let placements = Placements::default();
+    placements.publish(vec![Placement {
+        source_id: "java".to_owned(),
+        grouping: Vec::new(),
+        order: None,
+    }]);
+    let service = CatalogService::with_placements(repo, placements).with_audiences(public("java"));
+    let index = service.index(&Viewer::Anonymous).await.unwrap();
+    assert_eq!(index.entries.len(), 2, "both sources still serve");
+    assert_eq!(service.warnings().await.unwrap().len(), 1);
+}

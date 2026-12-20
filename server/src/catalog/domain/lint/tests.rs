@@ -32,6 +32,7 @@ fn book_source(slug: Option<&str>, children: Vec<ContentEntry>) -> SourceTree {
         }),
         category_meta: None,
         children,
+        unreadable: Vec::new(),
     }
 }
 

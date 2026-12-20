@@ -84,6 +84,7 @@ fn the_walked_spine_keeps_its_own_book_json_order() {
             category_meta: None,
             children: vec![file("01-intro.md")],
         }],
+        unreadable: Vec::new(),
     }];
     let walk = assemble(&sources, &[]).unwrap();
     assert_eq!(order_of(&walk, "a-book"), Some(3));
@@ -107,6 +108,7 @@ fn a_book_nested_in_the_satellites_own_category_keeps_its_metadata_order() {
             category_meta: None,
             children: vec![file("01-intro.md")],
         }],
+        unreadable: Vec::new(),
     }];
     let walk = assemble(&sources, &[row("dsa-guide", Some(5))]).unwrap();
     assert_eq!(

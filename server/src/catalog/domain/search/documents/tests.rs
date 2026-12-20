@@ -23,6 +23,7 @@ fn book_source(id: &str, slug: &str, children: Vec<ContentEntry>) -> SourceTree 
         }),
         category_meta: None,
         children,
+        unreadable: Vec::new(),
     }
 }
 
@@ -74,6 +75,7 @@ fn a_grafted_satellite_carries_its_placement_in_the_breadcrumb() {
             }),
             children: vec![],
         }],
+        unreadable: Vec::new(),
     };
     let sql = book_source(
         "sql-guide",
@@ -148,6 +150,7 @@ fn lessons_from_several_sources_are_all_indexed() {
             category_meta: None,
             children: vec![file("01-a.md", "spine prose mentions telemetry")],
         }],
+        unreadable: Vec::new(),
     };
     let java = book_source(
         "java-guide",

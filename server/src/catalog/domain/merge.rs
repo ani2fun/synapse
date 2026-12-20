@@ -62,10 +62,25 @@ impl OrderedBy {
 }
 
 /// Walk every source, then compose. Per-source rules stay strict; cross-source ones warn.
+///
+/// A satellite whose walk fails is left out with a warning: one repository's authoring bug must
+/// not take every other book down with it. The primary's failure is still an error, because it
+/// is the library's spine and nothing sound can be served without it — the catalog keeps its
+/// last good snapshot instead (`CatalogService`).
 pub fn assemble(sources: &[SourceTree], placements: &[Placement]) -> Result<WalkResult, SynapseContentError> {
     let mut merge = Merge::default();
     for (index, source) in sources.iter().enumerate() {
-        let walk = walker::walk_source(source)?;
+        let walk = match walker::walk_source(source) {
+            Ok(walk) => walk,
+            Err(error) if index == 0 => return Err(error),
+            Err(error) => {
+                merge.out.warnings.push(CatalogWarning::SourceSkipped {
+                    source_id: source.id.clone(),
+                    error: error.to_string(),
+                });
+                continue;
+            }
+        };
         let placement = placements.iter().find(|p| p.source_id == source.id);
         merge.absorb_source(&source.id, placement, walk, index == 0);
     }
