@@ -14,6 +14,7 @@ use synapse_shared::api::ApiError;
 use synapse_shared::notes::{NoteDto, SaveNoteRequestDto};
 use synapse_shared::submission::DeleteResultDto;
 
+use crate::catalog::http::{LiveCatalogService, require_readable_lesson};
 use crate::identity::http::LiveIdentityService;
 use crate::notes::{NoteStore, NotesError, PostgresNoteStore, check_length};
 
@@ -21,6 +22,9 @@ use crate::notes::{NoteStore, NotesError, PostgresNoteStore, check_length};
 pub struct NotesRoutesState {
     pub notes: Arc<PostgresNoteStore>,
     pub identity: Arc<LiveIdentityService>,
+    /// Asked before a note is written: only a lesson that exists and that the reader may open
+    /// gets one. Clearing a note is never refused, so a note of a removed lesson can still go.
+    pub catalog: Arc<LiveCatalogService>,
 }
 
 type ApiResult<T> = Result<(StatusCode, Json<T>), (StatusCode, Json<ApiError>)>;
@@ -129,6 +133,7 @@ pub(crate) async fn get_note(
         (status = 200, description = "The stored note", body = NoteDto),
         (status = 400, description = "Longer than the note limit", body = ApiError),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 404, description = "No lesson there that the caller may read", body = ApiError),
         (status = 500, description = "Store failed", body = ApiError)
     )
 )]
@@ -142,6 +147,9 @@ pub(crate) async fn save_note(
     };
     check_length(&request.text).map_err(|error| to_error(&error))?;
     let path: Vec<String> = request.path.into_iter().filter(|s| !s.is_empty()).collect();
+    if !request.text.is_empty() {
+        require_readable_lesson(&state.catalog, &user, &path).await?;
+    }
     let joined = path.join("/");
     tracing::info!(path = joined, len = request.text.len(), "PUT /api/notes");
     match state.notes.put(&user.id.0, &joined, &request.text).await {

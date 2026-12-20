@@ -130,6 +130,34 @@ fn fail<T>(error: &crate::catalog::application::ContentError) -> ApiResult<T> {
     Err((status, Json(body)))
 }
 
+/// What the per-reader stores ask before they write a row for a lesson: it must exist, and its
+/// book must admit this reader. Refused as 404 either way, so a write cannot be used to learn
+/// that a private page exists, and a row is never keyed on a page nobody can open.
+pub async fn require_readable_lesson(
+    catalog: &LiveCatalogService,
+    reader: &crate::identity::domain::AuthenticatedUser,
+    path: &[String],
+) -> Result<(), (StatusCode, Json<ApiError>)> {
+    match catalog
+        .admits_lesson(path, &Viewer::User(reader.username.clone()))
+        .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err((
+            StatusCode::NOT_FOUND,
+            Json(ApiError {
+                error: "No such lesson".to_owned(),
+                detail: Some(format!("no lesson at '{}'", path.join("/"))),
+                hint: None,
+            }),
+        )),
+        Err(error) => {
+            let (status, body) = dto::to_error(&error);
+            Err((status, Json(body)))
+        }
+    }
+}
+
 /// The browsable library index.
 #[utoipa::path(
     get,

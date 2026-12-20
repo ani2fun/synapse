@@ -635,3 +635,32 @@ async fn a_placement_change_rebuilds_the_tree_without_a_content_change() {
     service.index(&Viewer::Anonymous).await.unwrap();
     assert_eq!(service.repo.loads.load(Ordering::SeqCst), 2);
 }
+
+/// What the per-reader stores ask before they write: the lesson exists and its book admits this
+/// reader. Answered from the walk alone, without reading a lesson body.
+#[tokio::test]
+async fn a_lesson_admits_only_readers_who_may_open_it_and_reads_no_body() {
+    let lesson = path(&["learn", "dsa", "intro"]);
+    let public = CatalogService::new(fixture());
+    assert!(public.admits_lesson(&lesson, &reader("bob")).await.unwrap());
+    assert!(public.admits_lesson(&lesson, &Viewer::Anonymous).await.unwrap());
+    assert!(
+        !public
+            .admits_lesson(&path(&["learn", "dsa", "missing"]), &reader("bob"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !public
+            .admits_lesson(&path(&["learn", "..", "intro"]), &reader("bob"))
+            .await
+            .unwrap()
+    );
+    assert!(!public.admits_lesson(&[], &reader("bob")).await.unwrap());
+
+    let private = private_to_ada();
+    assert!(private.admits_lesson(&lesson, &reader("ada")).await.unwrap());
+    assert!(!private.admits_lesson(&lesson, &reader("bob")).await.unwrap());
+    assert!(!private.admits_lesson(&lesson, &Viewer::Anonymous).await.unwrap());
+    assert_eq!(private.repo.reads.load(Ordering::SeqCst), 0);
+}

@@ -101,6 +101,18 @@ impl<R: ContentRepository> CatalogService<R> {
             .is_some_and(|(book, _, _)| self.audience_of(&walk, &book.slug).is_private()))
     }
 
+    /// Whether a lesson exists at this path and its book admits this viewer. What the per-reader
+    /// stores (progress, canvas, notes) ask before they write, so no row is keyed on a page that
+    /// does not exist or that its writer cannot open. Answered from the walk, with no body read.
+    pub async fn admits_lesson(&self, path: &[String], viewer: &Viewer) -> Result<bool, ContentError> {
+        if path.is_empty() || !path.iter().all(|s| walker::slug_like(s)) {
+            return Ok(false);
+        }
+        let walk = Arc::clone(&self.current().await?.walk);
+        Ok(resolver::resolve_lesson(&walk.catalog, path)
+            .is_some_and(|(book, _, _)| self.audience_of(&walk, &book.slug).admits(viewer)))
+    }
+
     /// Where the `_assets/` folder of the lesson, or the book, at this slug path lives: the source
     /// that owns it and the folder inside that source (a lesson's own folder; a book's root
     /// folder). `None` for a path that is neither. Gating is the caller's, as for `/media`: the

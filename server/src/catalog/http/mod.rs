@@ -6,4 +6,4 @@ pub mod admin;
 mod dto;
 pub mod routes;
 
-pub use routes::{LiveCatalogService, routes};
+pub use routes::{LiveCatalogService, require_readable_lesson, routes};

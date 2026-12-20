@@ -14,6 +14,7 @@ use synapse_shared::api::ApiError;
 use synapse_shared::progress::{MarkProgressRequestDto, ProgressListDto};
 use synapse_shared::submission::DeleteResultDto;
 
+use crate::catalog::http::{LiveCatalogService, require_readable_lesson};
 use crate::identity::http::LiveIdentityService;
 use crate::progress::{PostgresProblemProgress, ProblemProgressStore, ProgressError};
 
@@ -21,6 +22,8 @@ use crate::progress::{PostgresProblemProgress, ProblemProgressStore, ProgressErr
 pub struct ProgressRoutesState {
     pub progress: Arc<PostgresProblemProgress>,
     pub identity: Arc<LiveIdentityService>,
+    /// Asked before a mark: only a lesson that exists and that the reader may open is stored.
+    pub catalog: Arc<LiveCatalogService>,
 }
 
 type ApiResult<T> = Result<(StatusCode, Json<T>), (StatusCode, Json<ApiError>)>;
@@ -79,6 +82,7 @@ fn store_error(error: &ProgressError) -> (StatusCode, Json<ApiError>) {
     responses(
         (status = 200, description = "Marked complete; the caller's completed paths", body = ProgressListDto),
         (status = 401, description = "Anonymous", body = ApiError),
+        (status = 404, description = "No lesson there that the caller may read", body = ApiError),
         (status = 500, description = "Store failed", body = ApiError)
     )
 )]
@@ -90,9 +94,16 @@ pub(crate) async fn mark_progress(
     let Some(user) = caller_user(&state, &headers).await? else {
         return Err(needs_token("Saving progress"));
     };
+    let segments: Vec<String> = request
+        .path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    require_readable_lesson(&state.catalog, &user, &segments).await?;
     state
         .progress
-        .mark(&user.id.0, &request.path)
+        .mark(&user.id.0, &segments.join("/"))
         .await
         .map_err(|e| store_error(&e))?;
     match state.progress.list_for(&user.id.0).await {
