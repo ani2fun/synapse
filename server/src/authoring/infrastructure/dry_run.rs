@@ -9,7 +9,7 @@
 //! no pull request and reports `None`, which is what makes `mode` show up in the API answer and
 //! the editor say plainly that nothing was submitted.
 
-use crate::authoring::application::{AuthoringError, ContentForge, ForgePrState};
+use crate::authoring::application::{AuthoringError, ContentForge, DRY_RUN, ForgePrState};
 use crate::authoring::domain::PullRequestRef;
 
 pub struct DryRunForge {
@@ -28,7 +28,7 @@ impl DryRunForge {
 
 impl ContentForge for DryRunForge {
     fn mode(&self) -> &'static str {
-        "dry-run"
+        DRY_RUN
     }
 
     async fn commit_file(

@@ -24,7 +24,7 @@ use crate::identity::domain::Username;
 use turns::Turns;
 
 pub use ports::{
-    AuthoringError, ContentEditorEntry, ContentEditors, ContentForge, EditRequestRepository, Editor,
+    AuthoringError, ContentEditorEntry, ContentEditors, ContentForge, DRY_RUN, EditRequestRepository, Editor,
     ForgePrState, Forges, LessonFile, LessonSource,
 };
 
@@ -306,8 +306,10 @@ where
             Some(forge) => match existing.pull_request().map(|pr| pr.number) {
                 Some(number) => forge.pull_request_state(number).await?,
                 // A dry-run row has no pull request to ask about; its branch is the only
-                // artifact, so it stays reusable.
-                None => ForgePrState::Open,
+                // artifact, so it stays reusable while the forge is still the dry run. Once a
+                // real forge is configured, the next edit opens a real pull request.
+                None if forge.mode() == DRY_RUN => ForgePrState::Open,
+                None => ForgePrState::Missing,
             },
         };
         if state == ForgePrState::Open {
