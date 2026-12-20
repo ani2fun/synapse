@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
+use reqwest::header::{ACCEPT, AUTHORIZATION, RETRY_AFTER, USER_AGENT};
 use reqwest::{Client, Response, StatusCode};
 use tokio::io::AsyncWriteExt;
 
@@ -25,6 +25,11 @@ const AGENT: &str = "synapse-rs";
 const MAX_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
 /// The whole request, body included. A 1 GiB archive at a modest 10 MB/s takes ~100 s.
 const ARCHIVE_TIMEOUT: Duration = Duration::from_mins(10);
+/// Reaching the forge at all. The sync visits its sources one after another, so a forge that
+/// does not answer must cost a tick seconds, not the ten minutes an archive may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The head lookup: one short answer, so a slow one is a failure rather than a reason to wait.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct GitHubFetcher {
     client: Client,
@@ -48,6 +53,7 @@ impl GitHubFetcher {
         Self {
             client: Client::builder()
                 .timeout(ARCHIVE_TIMEOUT)
+                .connect_timeout(CONNECT_TIMEOUT)
                 .build()
                 .unwrap_or_default(),
             api_base: api_base.into(),
@@ -82,6 +88,7 @@ impl GitHubFetcher {
         let url = format!("{}/repos/{repo}/commits/{branch}", self.api_base);
         let response = self
             .request(&url, "application/vnd.github.sha")
+            .timeout(HEAD_TIMEOUT)
             .send()
             .await
             .map_err(|e| FetchError::Transport(e.to_string()))?;
@@ -121,10 +128,13 @@ impl GitHubFetcher {
         {
             written += chunk.len() as u64;
             if written > self.max_archive_bytes {
-                return Err(FetchError::TooLarge(format!(
-                    "{repo}: archive over {} MiB",
-                    self.max_archive_bytes / (1024 * 1024)
-                )));
+                return Err(FetchError::TooLarge {
+                    sha: sha.to_owned(),
+                    detail: format!(
+                        "{repo}: archive over {} MiB",
+                        self.max_archive_bytes / (1024 * 1024)
+                    ),
+                });
             }
             file.write_all(&chunk).await.map_err(|e| spool_failed(&e))?;
         }
@@ -172,6 +182,20 @@ fn check(response: Response, what: &str) -> Result<Response, FetchError> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
+    }
+    // A secondary rate limit, or a forge that is briefly overloaded, says how long to stay away
+    // in `retry-after` instead of the quota headers.
+    let retry_after = response
+        .headers()
+        .get(RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if let (
+        Some(seconds),
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE,
+    ) = (retry_after, status)
+    {
+        return Err(FetchError::RateLimited { seconds });
     }
     if matches!(status, StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS)
         && response

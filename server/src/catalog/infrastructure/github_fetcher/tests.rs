@@ -115,7 +115,10 @@ async fn an_archive_over_the_cap_is_refused_and_leaves_no_file() {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, FetchError::TooLarge(_)), "{error:?}");
+    assert!(
+        matches!(&error, FetchError::TooLarge { sha, .. } if sha == SHA),
+        "the refusal names the commit, so it is not pulled again: {error:?}"
+    );
     assert!(error.to_string().contains(REPO), "{error}");
     assert_eq!(spooled(spool.path()), Vec::<std::path::PathBuf>::new());
 }
@@ -177,6 +180,28 @@ async fn an_exhausted_rate_limit_reports_how_long_to_wait() {
         FetchError::RateLimited { seconds } => assert!((80..=90).contains(&seconds), "{seconds}"),
         other => panic!("expected a rate limit, got {other:?}"),
     }
+}
+
+/// A secondary rate limit says how long to stay away in `retry-after`, with quota to spare.
+#[tokio::test]
+async fn a_retry_after_is_honoured_as_a_rate_limit() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/{REPO}/commits/main")))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .insert_header("retry-after", "120")
+                .insert_header("x-ratelimit-remaining", "4000"),
+        )
+        .mount(&server)
+        .await;
+
+    let error = fetcher(&server.uri())
+        .fetch(REPO, "main", None)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, FetchError::RateLimited { seconds: 120 });
 }
 
 /// A 403 that is NOT a rate limit is a scope problem, and the hint should say so.
