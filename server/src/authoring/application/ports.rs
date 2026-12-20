@@ -71,6 +71,7 @@ pub struct LessonFile {
 pub trait LessonSource: Send + Sync {
     fn file_for(
         &self,
+        reader: &Username,
         lesson_path: &[String],
     ) -> impl Future<Output = Result<Option<LessonFile>, AuthoringError>> + Send;
 

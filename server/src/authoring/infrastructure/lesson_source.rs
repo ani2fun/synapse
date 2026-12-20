@@ -12,23 +12,32 @@
 //! with the fence stripped; saving that back would delete the frontmatter.
 
 use crate::authoring::application::{AuthoringError, LessonFile, LessonSource};
-use crate::catalog::application::{ContentError, ContentRepository, Placements};
+use crate::catalog::application::{Audiences, ContentError, ContentRepository, Placements, Viewer};
 use crate::catalog::domain::{merge, resolver, walker};
+use crate::identity::domain::Username;
 
 pub struct FsLessonSource<R> {
     repo: R,
     /// The same handle the catalog resolves through: a satellite's lesson path includes the
     /// grouping its placement gives it, so resolving without this finds nothing.
     placements: Placements,
+    /// The same handle the catalog gates on: the right to edit prose is not the right to read a
+    /// private book, and the editor hands out the whole file.
+    audiences: Audiences,
 }
 
 impl<R> FsLessonSource<R> {
+    /// Over a single public checkout.
     pub fn new(repo: R) -> Self {
-        Self::with_placements(repo, Placements::default())
+        Self::mounted(repo, Placements::default(), Audiences::default())
     }
 
-    pub fn with_placements(repo: R, placements: Placements) -> Self {
-        Self { repo, placements }
+    pub fn mounted(repo: R, placements: Placements, audiences: Audiences) -> Self {
+        Self {
+            repo,
+            placements,
+            audiences,
+        }
     }
 }
 
@@ -37,7 +46,11 @@ impl<R: ContentRepository> LessonSource for FsLessonSource<R> {
         self.repo.content_version().await
     }
 
-    async fn file_for(&self, lesson_path: &[String]) -> Result<Option<LessonFile>, AuthoringError> {
+    async fn file_for(
+        &self,
+        reader: &Username,
+        lesson_path: &[String],
+    ) -> Result<Option<LessonFile>, AuthoringError> {
         if lesson_path.is_empty() || !lesson_path.iter().all(|s| walker::slug_like(s)) {
             return Ok(None);
         }
@@ -54,6 +67,12 @@ impl<R: ContentRepository> LessonSource for FsLessonSource<R> {
         else {
             return Ok(None);
         };
+        let viewer = Viewer::User(reader.clone());
+        if !self.audiences.of(&file_path.source_id).admits(&viewer) {
+            // Not editable rather than refused: a refusal would confirm that the page exists.
+            tracing::info!(path = %lesson_path.join("/"), "edit refused — the book is private to other readers");
+            return Ok(None);
+        }
         if is_local_only(&file_path.path) {
             // Reachable only under `render-local-only`, which puts study material in the catalog
             // for a local reader. Editing it would COMMIT a gitignored file — the one action that

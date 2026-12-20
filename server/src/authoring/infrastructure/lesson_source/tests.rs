@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::catalog::application::Audience;
 use crate::catalog::domain::content_tree::{BookMeta, ContentEntry, PRIMARY_SOURCE_ID, SourceTree};
 
 use super::*;
@@ -63,6 +64,10 @@ fn source() -> FsLessonSource<FakeContent> {
     FsLessonSource::new(FakeContent { tree, files })
 }
 
+fn anyone() -> Username {
+    Username::parse("ani2fun").expect("a fixture names somebody")
+}
+
 fn path() -> Vec<String> {
     ["system-design", "foundations", "thinking-in-tradeoffs"]
         .iter()
@@ -72,9 +77,27 @@ fn path() -> Vec<String> {
 
 #[tokio::test]
 async fn a_url_path_resolves_through_the_walker_to_the_numbered_file() {
-    let file = source().file_for(&path()).await.unwrap().unwrap();
+    let file = source().file_for(&anyone(), &path()).await.unwrap().unwrap();
     assert_eq!(file.file_path, LESSON_FILE);
     assert_eq!(file.source, LESSON_SOURCE, "the frontmatter fence comes with it");
+}
+
+/// The content-editor list says who may edit prose, the book's own list says who may read it. An
+/// editor who is not on the second one gets the answer an unknown page gets.
+#[tokio::test]
+async fn a_private_book_is_editable_by_its_readers_alone() {
+    let private = FsLessonSource {
+        audiences: Audiences::pinned(BTreeMap::from([(
+            PRIMARY_SOURCE_ID.to_owned(),
+            Audience::Private {
+                readers: std::collections::BTreeSet::from([anyone()]),
+            },
+        )])),
+        ..source()
+    };
+    let stranger = Username::parse("tester").expect("a fixture names somebody");
+    assert!(private.file_for(&anyone(), &path()).await.unwrap().is_some());
+    assert!(private.file_for(&stranger, &path()).await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -83,7 +106,7 @@ async fn an_unknown_lesson_is_not_editable() {
         .iter()
         .map(|s| (*s).to_owned())
         .collect::<Vec<_>>();
-    assert!(source().file_for(&missing).await.unwrap().is_none());
+    assert!(source().file_for(&anyone(), &missing).await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -92,7 +115,10 @@ async fn a_chapter_or_book_prefix_is_not_a_lesson() {
         vec!["system-design".to_owned()],
         vec!["system-design".to_owned(), "foundations".to_owned()],
     ] {
-        assert!(source().file_for(&prefix).await.unwrap().is_none(), "{prefix:?}");
+        assert!(
+            source().file_for(&anyone(), &prefix).await.unwrap().is_none(),
+            "{prefix:?}"
+        );
     }
 }
 
@@ -106,7 +132,7 @@ async fn a_traversal_attempt_never_reaches_the_filesystem() {
         Vec::new(),
     ] {
         assert!(
-            source().file_for(&hostile).await.unwrap().is_none(),
+            source().file_for(&anyone(), &hostile).await.unwrap().is_none(),
             "{hostile:?}"
         );
     }
@@ -140,7 +166,7 @@ async fn local_only_content_is_never_editable() {
         let source = FsLessonSource::new(FakeContent { tree, files });
         let path = ["swiftly".to_owned(), "intro".to_owned()];
         assert!(
-            source.file_for(&path).await.unwrap().is_none(),
+            source.file_for(&anyone(), &path).await.unwrap().is_none(),
             "{head} must not be editable"
         );
     }
