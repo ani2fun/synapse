@@ -41,6 +41,9 @@ pub struct FailedCaseDto {
     pub expected: Option<String>,
     pub stdout: String,
     pub stderr: String,
+    /// What the compiler said; empty unless the program did not compile.
+    #[serde(default)]
+    pub compile_output: String,
     pub run_status: String,
 }
 

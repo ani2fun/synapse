@@ -407,6 +407,7 @@ where
                                 expected: case.expected.clone(),
                                 stdout: result.stdout,
                                 stderr: result.stderr,
+                                compile_output: result.compile_output,
                                 status: result.status,
                             },
                         };

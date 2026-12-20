@@ -107,5 +107,7 @@ pub struct FailedCase {
     pub expected: Option<String>,
     pub stdout: String,
     pub stderr: String,
+    /// What the compiler said; empty unless the program did not compile.
+    pub compile_output: String,
     pub status: RunStatus,
 }

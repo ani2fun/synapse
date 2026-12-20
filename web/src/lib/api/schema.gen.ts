@@ -1112,6 +1112,8 @@ export interface components {
             args: {
                 [key: string]: string;
             };
+            /** @description What the compiler said; empty unless the program did not compile. */
+            compileOutput?: string;
             expected?: string | null;
             index: number;
             runStatus: string;

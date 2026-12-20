@@ -116,6 +116,7 @@ async fn the_state_adt_flattens_and_reassembles_through_jsonb() {
             expected: Some("120".to_owned()),
             stdout: "119\n".to_owned(),
             stderr: String::new(),
+            compile_output: String::new(),
             status: RunStatus::Accepted,
         },
     };
@@ -150,6 +151,7 @@ async fn a_nul_in_code_or_output_is_stored_as_the_replacement_character() {
             expected: Some("ab".to_owned()),
             stdout: "a\0b".to_owned(),
             stderr: String::new(),
+            compile_output: String::new(),
             status: RunStatus::Accepted,
         },
     };
