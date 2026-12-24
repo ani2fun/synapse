@@ -53,7 +53,7 @@ test.describe("the codebench remembers an edited snippet", () => {
     // ── edit: place a real cursor, jump to the end, append a unique marker ──
     const marker = `# an edit from the e2e browser test, ${Date.now()}`;
     await frame.locator(".monaco-editor").click();
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await page.keyboard.press("Control+End");
     await page.keyboard.type(`\n${marker}`);
 
     // The draft bar appears the moment the buffer differs — it is also the only way back now.

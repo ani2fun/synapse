@@ -60,9 +60,10 @@ test.describe("signed-in content edit — the full click-path", () => {
     const marker = `An edit from the e2e browser test, ${Date.now()}.`;
     // Click to place a real cursor, jump to the END of the document, and append. Going to the end
     // (not select-all) means we can only ADD — never replace the buffer and lose the `---`
-    // frontmatter fence. Monaco binds "cursor to bottom" to Cmd+Down on macOS, Ctrl+End elsewhere.
+    // frontmatter fence. Ctrl+End on every host, macOS included: Monaco picks its keys from the
+    // user agent, and the suite's browser profile says Windows wherever it runs.
     await editor.locator(".monaco-editor").click();
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await page.keyboard.press("Control+End");
     await page.keyboard.type(`\n\n${marker}\n`);
 
     // "Review & submit" unlocks once the buffer is dirty — and must NOT read "(N to fix)", which
@@ -109,7 +110,7 @@ test.describe("signed-in content edit — the full click-path", () => {
     await page.goto(`/edit/${path}`);
     await expect(lines).toContainText("title:", { timeout: 30_000 });
     await page.locator(".edit-page__editor .monaco-editor").click();
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await page.keyboard.press("Control+End");
     await page.keyboard.type(`\n\n${marker}\n`);
     await expect.poll(stored).toContain(marker);
 
@@ -133,7 +134,7 @@ test.describe("signed-in content edit — the full click-path", () => {
     await banner.getByRole("button", { name: "Restore it" }).click();
     await expect(banner).toHaveCount(0);
     await page.locator(".edit-page__editor .monaco-editor").click();
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await page.keyboard.press("Control+End");
     await expect(lines).toContainText(marker);
 
     // Still undecided between the two versions, so the next visit warns again.
