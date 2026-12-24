@@ -331,7 +331,7 @@ async fn a_listen_the_server_cannot_say_is_a_400() {
 }
 
 #[tokio::test]
-async fn an_engine_that_fails_on_the_first_unit_is_a_502_with_a_reason() {
+async fn an_engine_that_fails_on_the_first_unit_is_a_502_without_its_cause() {
     let Some(pool) = common::gated_pool().await else {
         return;
     };
@@ -343,11 +343,9 @@ async fn an_engine_that_fails_on_the_first_unit_is_a_502_with_a_reason() {
     let mp3 = ticket(&app, &reader, &["One."]).await;
     let (status, body) = send(&app, request("GET", &mp3, None, None)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert!(
-        json_of(&body)["detail"]
-            .as_str()
-            .unwrap()
-            .contains("engine exploded")
+    assert_eq!(
+        json_of(&body)["detail"],
+        synapse_server::platform::error_text::DETAIL
     );
 
     // And an engine that is not there at all.
@@ -417,7 +415,7 @@ async fn a_reader_taken_off_the_list_loses_their_ticket() {
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::NO_CONTENT);
 
     let (status, _) = send(&app, request("GET", &marks, None, None)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
