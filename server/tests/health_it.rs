@@ -97,7 +97,7 @@ async fn readiness_answers_before_the_orchestrator_gives_up_on_it() {
     let asked = tokio::time::Instant::now();
 
     let answer = tokio::time::timeout(
-        Duration::from_secs(60),
+        Duration::from_mins(1),
         app.oneshot(Request::builder().uri("/api/ready").body(Body::empty()).unwrap()),
     )
     .await
