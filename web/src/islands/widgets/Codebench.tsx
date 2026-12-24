@@ -1,8 +1,8 @@
 /**
  * The popup codebench: ONE near-fullscreen modal with ONE Monaco created on first open and
  * reused forever after (value + tokenizer swap). Run + editable stdin + the runnable output
- * panel ride along; Esc closes like every other popup; editing gates on sign-in while Run stays
- * open to everyone. Authors write bare fences — no `run` attribute, no markdown changes.
+ * panel ride along; Esc closes like every other popup; editing and Run both gate on sign-in.
+ * Authors write bare fences — no `run` attribute, no markdown changes.
  *
  * A signed-in reader's edits SURVIVE the close: every click mints a fresh request object, so the
  * modal cannot recognise a fence by identity and instead re-derives a per-account key from the
@@ -22,7 +22,7 @@ import * as executor from "../../lib/execution/executor";
 import type { EditorHandle } from "../../lib/islands/editor/monaco";
 import * as log from "../../lib/log";
 import { Store, useStore } from "../../lib/store";
-import { AUTH_CHANGED, currentUser, isAuthed } from "../workbench/contracts";
+import { AUTH_CHANGED, currentUser, isAuthed, requestSignIn } from "../workbench/contracts";
 import { FormatButton } from "../workbench/FormatButton";
 import { Output } from "../workbench/panels";
 import { BlockStore } from "../workbench/state";
@@ -99,6 +99,13 @@ export function CodebenchModal() {
   const run = () => {
     const r = requestRef.current;
     if (!r) return;
+    // The server refuses an anonymous run, so a signed-out Run (button or ⌘⏎) asks for an
+    // account instead of sending a request that can only come back 401.
+    if (!isAuthed()) {
+      log.info("codebench: run needs a sign-in");
+      requestSignIn();
+      return;
+    }
     block.launch(r.language, stdinRef.current === "" ? null : stdinRef.current);
   };
   const runRef = useRef(run);
@@ -262,9 +269,14 @@ export function CodebenchModal() {
           </span>
           <span class="codebench__spacer"></span>
           {authed && <FormatButton class="wb__ghost wb__ghost--live wb__ghost--icon" editor={() => mounted.current} />}
-          <button class="runnable__run" disabled={running} title="Run (⌘⏎)" onClick={() => runRef.current()}>
+          <button
+            class="runnable__run"
+            disabled={running}
+            title={authed ? "Run (⌘⏎)" : "Running code needs an account"}
+            onClick={() => runRef.current()}
+          >
             {PLAY("runnable__run-ic")}
-            <span>{running ? "Running…" : "Run"}</span>
+            <span>{running ? "Running…" : authed ? "Run" : "Sign in to run"}</span>
           </button>
           <button class="codebench__close" aria-label="Close (Esc)" onClick={closeCodebench}>
             ✕
@@ -274,7 +286,7 @@ export function CodebenchModal() {
           <div class="wb__edit-bar codebench__signin">
             <span class="wb__edit-status">
               <span class="wb__edit-dot"></span>
-              Sign in to edit — you can still Run it as written
+              Sign in to edit and run
             </span>
           </div>
         )}

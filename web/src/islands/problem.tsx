@@ -170,7 +170,7 @@ function RightPane({
         <div class="wb__edit-bar" key="editbar">
           <span class="wb__edit-status">
             <span class="wb__edit-dot"></span>
-            Sign in to edit and submit — you can still Run
+            Sign in to edit, run and submit
           </span>
         </div>
       )}
