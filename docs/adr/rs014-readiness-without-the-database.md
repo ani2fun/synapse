@@ -28,6 +28,9 @@ body: `{"status":"ready","database":"up"}` or `{"status":"degraded","database":"
 
 - The probe still runs on every call, and a failure is logged at `warn` with its cause. The body
   never carries the cause: store errors name hosts and users.
+- The answer comes within a second, whatever the database does. The deployment's probe gives up
+  after two, and a probe that gives up counts as not ready; the pool alone would wait three
+  seconds for a connection, and the instance would leave rotation after all.
 - Boot is unchanged. The server still refuses to start without Postgres, because migrations run
   at boot and a half-started schema is worse than no start.
 - Liveness (`/api/health`) is unchanged and consults nothing.

@@ -4,6 +4,7 @@
 //! result *is* the shared DTO.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -12,6 +13,13 @@ use axum::{Json, Router};
 use synapse_shared::api::{HealthStatus, Readiness};
 
 use crate::platform::health::{self, ReadinessProbe};
+
+/// How long `/api/ready` waits for the database before it reports it down.
+///
+/// Shorter than the 2 s after which the deployment's `readinessProbe` gives up, and much shorter
+/// than the pool's own wait for a connection: an answer that comes later than the probe waits is
+/// no answer, and takes the instance out of rotation for the very outage this route rides out.
+const PING_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The context's route table, merged into the app router by `lib.rs`.
 pub fn routes(readiness: Arc<dyn ReadinessProbe>) -> Router {
@@ -47,7 +55,10 @@ pub(crate) async fn get_health() -> Json<HealthStatus> {
 )]
 pub(crate) async fn get_ready(State(probe): State<Arc<dyn ReadinessProbe>>) -> (StatusCode, Json<Readiness>) {
     tracing::debug!("GET /api/ready");
-    let (status, database) = match probe.ping().await {
+    let ping = tokio::time::timeout(PING_TIMEOUT, probe.ping())
+        .await
+        .unwrap_or_else(|_| Err(format!("no answer within {PING_TIMEOUT:?}")));
+    let (status, database) = match ping {
         Ok(()) => ("ready", "up"),
         Err(detail) => {
             tracing::warn!(%detail, "readiness: the database did not answer — serving what needs none");
