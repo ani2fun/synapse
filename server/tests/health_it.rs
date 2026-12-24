@@ -7,8 +7,14 @@
 
 mod common;
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use synapse_server::platform::health::ReadinessProbe;
 use tower::ServiceExt;
 
 fn app() -> axum::Router {
@@ -72,6 +78,41 @@ async fn readiness_stays_200_and_reports_the_store_down_when_it_cannot_answer() 
     let body = String::from_utf8_lossy(&bytes);
     assert!(!body.contains("nobody"), "the connection user leaked: {body}");
     assert!(!body.contains("127.0.0.1"), "the host leaked: {body}");
+}
+
+/// A database that never answers: what a stopped host or a cut network looks like to the pool.
+struct SilentDatabase;
+
+impl ReadinessProbe for SilentDatabase {
+    fn ping(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// The orchestrator's probe gives up after 2 s, and a probe that gives up counts as not ready. So
+/// the 200 of a degraded instance is worth nothing unless it comes sooner than that.
+#[tokio::test(start_paused = true)]
+async fn readiness_answers_before_the_orchestrator_gives_up_on_it() {
+    let app = synapse_server::platform::http::routes(Arc::new(SilentDatabase));
+    let asked = tokio::time::Instant::now();
+
+    let answer = tokio::time::timeout(
+        Duration::from_secs(60),
+        app.oneshot(Request::builder().uri("/api/ready").body(Body::empty()).unwrap()),
+    )
+    .await
+    .expect("readiness must not wait for the database for ever")
+    .unwrap();
+
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "took {:?}",
+        asked.elapsed()
+    );
+    let bytes = axum::body::to_bytes(answer.into_body(), 64 * 1024).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["database"], "down");
 }
 
 #[tokio::test]
