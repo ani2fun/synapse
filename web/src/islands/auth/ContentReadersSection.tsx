@@ -10,7 +10,7 @@
  * Classes are the shared `admin__*` / `account-page__*` (web/styles/account.css), the same shape
  * as AllowlistSection because a grant is a name and a verb here as well.
  */
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiFailure, contentReaderGrant, contentReaderRevoke, contentReaders } from "../../lib/api/client";
 import type { ContentReader, ContentSource } from "../../lib/api/client";
 import * as log from "../../lib/log";
@@ -37,6 +37,8 @@ export function ContentReadersSection({ source, close }: { source: ContentSource
   const [rows, setRows] = useState<Rows>({ kind: "loading" });
   const [username, setUsername] = useState("");
   const [note, setNote] = useState("");
+  const panel = useRef<HTMLElement>(null);
+  const usernameInput = useRef<HTMLInputElement>(null);
   const id = source?.id ?? null;
 
   const reload = () => {
@@ -57,6 +59,10 @@ export function ContentReadersSection({ source, close }: { source: ContentSource
     setRows({ kind: "loading" });
     setStatus({ kind: "idle" });
     reload();
+    // The panel opens below the whole table, so with a screenful of repositories it lands out of
+    // view and the Readers button looks dead. Bring it up, ready for a name.
+    panel.current?.scrollIntoView({ block: "start" });
+    usernameInput.current?.focus({ preventScroll: true });
   }, [id]);
 
   if (source === null || id === null) return null;
@@ -95,7 +101,7 @@ export function ContentReadersSection({ source, close }: { source: ContentSource
   };
 
   return (
-    <section class="admin__section admin__section--nested">
+    <section ref={panel} class="admin__section admin__section--nested">
       <h3 class="admin__section-title">
         Readers of {source.repo}
         <button class="admin__revoke" type="button" onClick={close}>
@@ -116,6 +122,7 @@ export function ContentReadersSection({ source, close }: { source: ContentSource
         }}
       >
         <input
+          ref={usernameInput}
           class="admin__input"
           placeholder="username (their sign-in name)"
           value={username}
