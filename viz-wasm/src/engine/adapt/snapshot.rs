@@ -43,7 +43,7 @@ impl<'a> HeapSnapshot<'a> {
                     HeapValue::Scalar(_) => None,
                 })
                 .collect(),
-            HeapObject::Dict { entries } => entries
+            HeapObject::Dict { entries, .. } => entries
                 .iter()
                 .flat_map(|(k, v)| [k, v])
                 .filter_map(|v| match v {

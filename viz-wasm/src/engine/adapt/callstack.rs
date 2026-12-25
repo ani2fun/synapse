@@ -6,14 +6,18 @@ use crate::engine::adapt::cleanup::CleanedTrace;
 use crate::engine::adapt::projection::{self, ProjectedNode, ProjectedStep};
 use crate::engine::adapt::vocab;
 use crate::engine::graph::{NodeId, VizNode};
-use crate::engine::trace::{HeapFrame, HeapScalar, HeapStep, HeapValue};
+use crate::engine::trace::{HeapFrame, HeapScalar, HeapStep, HeapValue, Lang};
 
 #[must_use]
 pub fn project(cleaned: &CleanedTrace) -> Vec<ProjectedStep> {
-    cleaned.steps.iter().map(build_step).collect()
+    cleaned
+        .steps
+        .iter()
+        .map(|step| build_step(step, cleaned.lang))
+        .collect()
 }
 
-fn build_step(step: &HeapStep) -> ProjectedStep {
+fn build_step(step: &HeapStep, lang: Lang) -> ProjectedStep {
     let frames: Vec<&HeapFrame> = step
         .frames
         .iter()
@@ -41,11 +45,12 @@ fn build_step(step: &HeapStep) -> ProjectedStep {
         .collect();
     ProjectedStep {
         line: step.line,
+        trace_step: step.at,
         event: step.event,
         nodes,
         edges: Vec::new(),
         cursor: Vec::new(),
-        frames: projection::build_frames(step),
+        frames: projection::build_frames(step, lang),
         structure_type: Some("stack".to_owned()),
     }
 }

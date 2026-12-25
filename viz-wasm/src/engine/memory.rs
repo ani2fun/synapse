@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::engine::trace::{ArrKind, HeapObject, HeapScalar, HeapStep, HeapValue, TraceEvent};
+use crate::engine::trace::{ArrKind, HeapFrame, HeapObject, HeapStep, HeapValue, Lang, TraceEvent};
 
 // ── metrics (px, at the 12px mono the sheet pins) ──
 // The renderer reads these too: a box drawn from one set of numbers and an arrow aimed with
@@ -47,7 +47,7 @@ const MARGIN: f64 = 12.0;
 /// Below a box's last row — breathing room, so the bottom row does not sit on the border.
 const BOX_PAD_B: f64 = 6.0;
 /// Below a strip's cells: the rail its indices are drawn on.
-const INDEX_RAIL_H: f64 = 14.0;
+const INDEX_RAIL_H: f64 = 19.0;
 /// The frames column is never narrower than this, so a lone `Global frame` does not read as a tag.
 const FRAMES_MIN_W: f64 = 140.0;
 
@@ -57,7 +57,7 @@ pub const TITLE_BASELINE: f64 = 17.0;
 /// A row's (or a cell's) text baseline, below the row's top edge.
 pub const ROW_BASELINE: f64 = 15.0;
 /// A cell's index baseline, below the cell's top edge — inside `INDEX_RAIL_H`.
-pub const INDEX_BASELINE: f64 = ROW_H + 12.0;
+pub const INDEX_BASELINE: f64 = ROW_H + 12.5;
 /// Every box's corner radius.
 pub const CORNER_R: f64 = 7.0;
 /// One array cell, and the floor a short value still occupies.
@@ -75,6 +75,12 @@ pub const RETURN_VALUE: &str = "Return value";
 
 /// Titles the frame of a comprehension the runtime inlined into its owner.
 const COMPREHENSION: &str = "comprehension";
+
+/// Titles the box of the program's static fields.
+const STATIC_FIELDS: &str = "Static fields";
+
+/// Java's name for a constructor, whichever class it constructs.
+const CONSTRUCTOR: &str = "<init>";
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
@@ -115,6 +121,9 @@ impl Rect {
 pub enum ObjKind {
     List,
     Tuple,
+    /// Drawn as a list is, without the indices: a set has no positions, and numbering its cells
+    /// would say it does.
+    Set,
     Dict,
     Instance,
     Function,
@@ -138,6 +147,9 @@ pub struct Slot {
 pub struct Frame {
     pub title: String,
     pub is_active: bool,
+    /// The static fields' box: it stands with the frames because it holds variables, but nothing
+    /// called it and nothing will return from it.
+    pub is_static: bool,
     pub slots: Vec<Slot>,
     pub rect: Rect,
 }
@@ -149,7 +161,7 @@ pub struct Object {
     pub kind: ObjKind,
     pub rows: Vec<Slot>,
     pub rect: Rect,
-    /// Set for a non-empty list/tuple, whose rows draw as a horizontal indexed strip rather than
+    /// Set for a non-empty list, tuple or set, whose rows draw as a horizontal indexed strip rather than
     /// a column.
     pub cell_w: Option<f64>,
     pub is_new: bool,
@@ -197,15 +209,15 @@ pub struct MemoryStep {
 /// what CHANGED — pass `None` for the first step, where nothing has changed yet because there was
 /// nothing to change from.
 #[must_use]
-pub fn project(step: &HeapStep, previous: Option<&HeapStep>) -> MemoryStep {
-    let frames = frames_of(step, previous);
+pub fn project(step: &HeapStep, previous: Option<&HeapStep>, lang: Lang) -> MemoryStep {
+    let frames = frames_of(step, previous, lang);
     let reached = reachable(&frames, step);
     let objects = reached
         .into_iter()
         .filter_map(|found| {
             let object = step.heap.get(&found.id)?;
             let before = previous.and_then(|p| p.heap.get(&found.id));
-            let built = build_object(&found.id, object, before, previous, found.depth - 1);
+            let built = build_object(&found.id, object, before, previous, found.depth - 1, lang);
             Some((built, found.from))
         })
         .collect();
@@ -216,22 +228,23 @@ pub fn project(step: &HeapStep, previous: Option<&HeapStep>) -> MemoryStep {
 
 /// Every step, projected, with each one's predecessor supplied so the diff cues are honest.
 #[must_use]
-pub fn project_all(steps: &[HeapStep]) -> Vec<MemoryStep> {
+pub fn project_all(steps: &[HeapStep], lang: Lang) -> Vec<MemoryStep> {
     steps
         .iter()
         .enumerate()
-        .map(|(i, step)| project(step, i.checked_sub(1).and_then(|p| steps.get(p))))
+        .map(|(i, step)| project(step, i.checked_sub(1).and_then(|p| steps.get(p)), lang))
         .collect()
 }
 
 /// Frames OUTERMOST-first: the trace hands them innermost-first (the call that is running), but a
 /// reader builds the picture the way the program did — global scope at the top, the current call
-/// at the bottom, each one below its caller.
+/// at the bottom, each one below its caller. Static fields stand above them all, belonging to no
+/// call and outliving every one.
 ///
 /// A comprehension the runtime INLINED into a frame gets a frame of its own, directly below its
 /// owner. Its variables belong to neither the owner nor a call, and where it is running it is the
 /// running frame — the owner is waiting on it, the way a caller waits on a call.
-fn frames_of(step: &HeapStep, previous: Option<&HeapStep>) -> Vec<Frame> {
+fn frames_of(step: &HeapStep, previous: Option<&HeapStep>, lang: Lang) -> Vec<Frame> {
     let depth = step.frames.len();
     let mut frames: Vec<Frame> = step
         .frames
@@ -256,44 +269,73 @@ fn frames_of(step: &HeapStep, previous: Option<&HeapStep>) -> Vec<Frame> {
             let comprehension = inlined.then(|| Frame {
                 title: COMPREHENSION.to_owned(),
                 is_active: innermost,
-                slots: slots_of(&frame.comprehension, was.map(|w| w.comprehension.as_slice())),
+                is_static: false,
+                slots: slots_of(
+                    &frame.comprehension,
+                    was.map(|w| w.comprehension.as_slice()),
+                    lang,
+                ),
                 rect: Rect::default(),
             });
             let owner = Frame {
-                title: frame_title(&frame.fn_name),
+                title: frame_title(frame, step),
                 is_active: innermost && !inlined,
-                slots: slots_of(&frame.locals, was.map(|w| w.locals.as_slice())),
+                is_static: false,
+                slots: slots_of(&frame.locals, was.map(|w| w.locals.as_slice()), lang),
                 rect: Rect::default(),
             };
             // Innermost-first, like the trace: the comprehension runs INSIDE its owner.
             comprehension.into_iter().chain(std::iter::once(owner))
         })
         .collect();
+    if !step.statics.is_empty() {
+        frames.push(Frame {
+            title: STATIC_FIELDS.to_owned(),
+            is_active: false,
+            is_static: true,
+            slots: slots_of(&step.statics, previous.map(|p| p.statics.as_slice()), lang),
+            rect: Rect::default(),
+        });
+    }
     frames.reverse();
     frames
 }
 
-/// `<module>` is Python's name for the file itself, and `main` is Java's entry — neither reads as
-/// a frame to someone who did not write the runtime.
-fn frame_title(fn_name: &str) -> String {
-    match fn_name {
+/// `<module>` is Python's name for the file itself and `<init>` is Java's for a constructor —
+/// neither reads as a call to someone who did not write the runtime. A constructor is titled the
+/// way it was called, `new Node()`, by the class of the object it is filling in.
+fn frame_title(frame: &HeapFrame, step: &HeapStep) -> String {
+    match frame.fn_name.as_str() {
         "<module>" | "<main>" | "" => "Global frame".to_owned(),
+        CONSTRUCTOR => frame
+            .locals
+            .iter()
+            .find(|(name, _)| name == "this")
+            .and_then(|(_, this)| step.heap.get(as_ref(this)?))
+            .map_or_else(
+                || "constructor".to_owned(),
+                |object| format!("new {}()", object.type_name()),
+            ),
         other => format!("{other}()"),
     }
 }
 
 /// Named values as rows, each marked changed against the same name a step ago.
-fn slots_of(values: &[(String, HeapValue)], earlier: Option<&[(String, HeapValue)]>) -> Vec<Slot> {
+fn slots_of(
+    values: &[(String, HeapValue)],
+    earlier: Option<&[(String, HeapValue)]>,
+    lang: Lang,
+) -> Vec<Slot> {
     values
         .iter()
         .map(|(name, value)| {
             let before = earlier.and_then(|e| e.iter().find(|(n, _)| n == name).map(|(_, v)| v));
-            slot(name.clone(), value, before)
+            slot(name.clone(), value, before, lang)
         })
         .collect()
 }
 
-fn slot(name: String, value: &HeapValue, before: Option<&HeapValue>) -> Slot {
+fn slot(name: String, value: &HeapValue, before: Option<&HeapValue>, lang: Lang) -> Slot {
     let changed = before.is_some_and(|earlier| earlier != value);
     let is_return = name == RETURN_VALUE;
     match value {
@@ -306,7 +348,7 @@ fn slot(name: String, value: &HeapValue, before: Option<&HeapValue>) -> Slot {
         },
         HeapValue::Scalar(scalar) => Slot {
             name,
-            value: elide(&scalar_text(scalar)),
+            value: elide(&lang.value(scalar)),
             target: None,
             changed,
             is_return,
@@ -385,7 +427,7 @@ fn object_refs(object: &HeapObject) -> Vec<(usize, &str)> {
             .enumerate()
             .filter_map(|(row, value)| as_ref(value).map(|id| (row, id)))
             .collect(),
-        HeapObject::Dict { entries } => entries
+        HeapObject::Dict { entries, .. } => entries
             .iter()
             .enumerate()
             .flat_map(|(row, (key, value))| {
@@ -412,12 +454,13 @@ fn build_object(
     before: Option<&HeapObject>,
     previous: Option<&HeapStep>,
     column: usize,
+    lang: Lang,
 ) -> Object {
     // New = this id was not in the heap a step ago. Unknowable on the first step, where
     // "everything is new" would light the whole diagram up and say nothing.
     let is_new = previous.is_some_and(|p| !p.heap.contains_key(id));
     let (title, kind, rows) = match object {
-        HeapObject::Arr { kind, items } => {
+        HeapObject::Arr { kind, items, .. } => {
             let earlier = match before {
                 Some(HeapObject::Arr { items, .. }) => Some(items),
                 _ => None,
@@ -425,24 +468,18 @@ fn build_object(
             let rows = items
                 .iter()
                 .enumerate()
-                .map(|(i, value)| slot(i.to_string(), value, earlier.and_then(|e| e.get(i))))
+                .map(|(i, value)| slot(i.to_string(), value, earlier.and_then(|e| e.get(i)), lang))
                 .collect();
             let kind = match kind {
                 ArrKind::Tup => ObjKind::Tuple,
-                _ => ObjKind::List,
+                ArrKind::Set => ObjKind::Set,
+                ArrKind::Lst | ArrKind::JArr => ObjKind::List,
             };
-            // An empty one says so in words: a strip with no cells reads as a drawing that failed.
-            let title = match (kind, items.is_empty()) {
-                (ObjKind::Tuple, true) => "empty tuple",
-                (ObjKind::Tuple, false) => "tuple",
-                (_, true) => "empty list",
-                (_, false) => "list",
-            };
-            (title.to_owned(), kind, rows)
+            (container_title(object, items.is_empty()), kind, rows)
         }
-        HeapObject::Dict { entries } => {
+        HeapObject::Dict { entries, .. } => {
             let earlier = match before {
-                Some(HeapObject::Dict { entries }) => Some(entries),
+                Some(HeapObject::Dict { entries, .. }) => Some(entries),
                 _ => None,
             };
             let rows = entries
@@ -450,18 +487,17 @@ fn build_object(
                 .enumerate()
                 .map(|(i, (key, value))| {
                     let before = earlier.and_then(|e| e.get(i)).map(|(_, v)| v);
-                    slot(elide(&value_key(key)), value, before)
+                    slot(elide(&value_key(key, lang)), value, before, lang)
                 })
                 .collect();
-            let title = if entries.is_empty() { "empty dict" } else { "dict" };
-            (title.to_owned(), ObjKind::Dict, rows)
+            (container_title(object, entries.is_empty()), ObjKind::Dict, rows)
         }
         HeapObject::Instance { cls, fields } => {
             let earlier = match before {
                 Some(HeapObject::Instance { fields, .. }) => Some(fields.as_slice()),
                 _ => None,
             };
-            (cls.clone(), ObjKind::Instance, slots_of(fields, earlier))
+            (cls.clone(), ObjKind::Instance, slots_of(fields, earlier, lang))
         }
         HeapObject::Class { members, .. } => {
             let earlier = match before {
@@ -469,7 +505,7 @@ fn build_object(
                 _ => None,
             };
             let title = object.code_title().unwrap_or_default();
-            (title, ObjKind::Class, slots_of(members, earlier))
+            (title, ObjKind::Class, slots_of(members, earlier, lang))
         }
         HeapObject::Function { .. } => {
             let title = object.code_title().unwrap_or_default();
@@ -488,29 +524,23 @@ fn build_object(
     }
 }
 
-/// A dict key drawn as text. A key that is itself a reference has no cell of its own to point
-/// from, so it shows as the object marker rather than growing a second arrow layer.
-fn value_key(value: &HeapValue) -> String {
-    match value {
-        HeapValue::Scalar(scalar) => scalar_text(scalar),
-        HeapValue::Ref(_) => "◆".to_owned(),
+/// A container's own type, and that it is empty when it is: a strip with no cells reads as a
+/// drawing that failed. A Java array of none says so already — `int[0]`.
+fn container_title(object: &HeapObject, is_empty: bool) -> String {
+    let name = object.type_name();
+    if is_empty && !name.contains("[0]") {
+        format!("empty {name}")
+    } else {
+        name
     }
 }
 
-/// Matches `adapt`'s labelling, so one value reads the same in both lenses — `1.0` stays a float.
-fn scalar_text(scalar: &HeapScalar) -> String {
-    match scalar {
-        HeapScalar::I(v) => v.to_string(),
-        HeapScalar::D(v) => {
-            if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
-                format!("{v:.1}")
-            } else {
-                v.to_string()
-            }
-        }
-        HeapScalar::B(v) => v.to_string(),
-        HeapScalar::S(v) => format!("\"{v}\""),
-        HeapScalar::Null => "None".to_owned(),
+/// A dict key drawn as text. A key that is itself a reference has no cell of its own to point
+/// from, so it shows as the object marker rather than growing a second arrow layer.
+fn value_key(value: &HeapValue, lang: Lang) -> String {
+    match value {
+        HeapValue::Scalar(scalar) => lang.value(scalar),
+        HeapValue::Ref(_) => "◆".to_owned(),
     }
 }
 
@@ -546,7 +576,8 @@ fn rows_h(rows: usize) -> f64 {
 
 /// A box's own size, before it has a place.
 fn size(object: &mut Object) {
-    let is_strip = matches!(object.kind, ObjKind::List | ObjKind::Tuple) && !object.rows.is_empty();
+    let is_strip =
+        matches!(object.kind, ObjKind::List | ObjKind::Tuple | ObjKind::Set) && !object.rows.is_empty();
     if is_strip {
         // A list draws as an indexed strip, the way it is indexed — one uniform cell so the eye
         // reads position rather than value width.
@@ -559,7 +590,12 @@ fn size(object: &mut Object) {
         let w = (object.rows.len() as f64).mul_add(cell, PAD_X);
         object.cell_w = Some(cell);
         object.rect.w = w.max(text_w(&object.title) + PAD_X * 2.0);
-        object.rect.h = HEAD_H + ROW_H + INDEX_RAIL_H;
+        let below = if object.kind == ObjKind::Set {
+            BOX_PAD_B
+        } else {
+            INDEX_RAIL_H
+        };
+        object.rect.h = HEAD_H + ROW_H + below;
         return;
     }
     // A box with nothing inside it — a function, an empty list, an instance with no fields — is
@@ -691,7 +727,7 @@ fn arrows_of(frames: &[Frame], objects: &[Object], index: &HashMap<String, usize
                 y1: frame.rect.row_mid_y(i),
                 x2: object.rect.x,
                 y2: object.rect.y + object.rect.h / 2.0,
-                dim: !frame.is_active,
+                dim: !frame.is_active && !frame.is_static,
                 from_below: false,
             });
         }

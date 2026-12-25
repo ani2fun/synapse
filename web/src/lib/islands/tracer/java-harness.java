@@ -1,976 +1,1187 @@
 // __SYNAPSE_TRACER__
-// Ported from Cortex's JvmTracer HarnessTemplate — the JVM step-tracer harness.
-// The client base64-substitutes __SYNAPSE_USER_SOURCE_B64__ (the user's Java source),
-// then emits the step trace between the __SYNAPSE_HEAP_BEGIN__ / __SYNAPSE_HEAP_END__ markers.
-// Known gaps: Collections/Maps walk as plain objects; lambdas/anonymous classes are not
-// statement-instrumented; only concrete-class declared fields are walked.
-// JvmTracer Slice 5 harness — full Java surface (helpers, constructors, `this`, instance fields).
+// The Java step tracer. The client substitutes __SYNAPSE_USER_SOURCE_B64__ (the reader's program,
+// base64), and the sandbox compiles and runs THIS file; the trace is printed between the
+// __SYNAPSE_HEAP_BEGIN__ / __SYNAPSE_HEAP_END__ markers, after the program's own output.
+//
+// THE READER'S SOURCE IS COMPILED AS WRITTEN. Hooks are woven into the compiled classes, never
+// into the text: a hook placed between two bytecode instructions is always legal, where a
+// statement placed between two source statements may be unreachable, may capture a local a lambda
+// must not capture, and puts words the reader never wrote into their compile errors. A debugger
+// (JDI) would need a socket to the program it watches, and the sandbox has no network at all.
+//
+// What a step means is the contract the Python harness keeps too: a "line" step fires BEFORE its
+// line runs, "call" sits on the declaration, and "return" stays on the line that ran last and
+// carries what the frame hands back. Budgets keep a teaching-size run bounded: MAX_STEPS steps,
+// MAX_OBJECTS objects a step, MAX_PAYLOAD characters of trace, WATCHDOG_MS of wall clock. Reaching
+// one ends the program there, so an endless loop still has a story to step through.
 import java.io.*;
-import java.lang.invoke.MethodHandles;
+import java.lang.classfile.*;
+import java.lang.classfile.instruction.*;
+import java.lang.constant.*;
 import java.lang.reflect.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 import javax.tools.*;
-import javax.tools.JavaCompiler.CompilationTask;
-import javax.tools.JavaFileObject.Kind;
 
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
 
 public class Main {
     public static void main(String[] args) {
-        try {
-            Tracer.run();
-        } catch (Throwable t) {
-            // Surface failures on stderr so TracedCodeBlock's failed-state UI picks them up.
-            t.printStackTrace();
-        } finally {
-            Tracer.flush(System.out);
+        Tracer.run();
+    }
+
+    /**
+     * What the woven code calls. Public and nested in the one public class, because the reader's
+     * classes live in a child loader — a different runtime package, which only public members
+     * cross. Every hook ignores other threads: a trace is one thread's story.
+     */
+    public static final class SynHook {
+        /** A method begins. {@code values} are its parameters. */
+        public static void enter(int method, int site, Object[] values) {
+            if (Tracer.ignoring()) return;
+            Weave.Method m = Weave.methods.get(method);
+            Statics.ready(m.owner());
+            Tracer.push(m.name(), m.line(), Weave.sites.get(site), values);
+        }
+
+        /** The next line is about to run. */
+        public static void line(int line, int site, Object[] values) {
+            if (Tracer.ignoring()) return;
+            Tracer.line(line, site, values);
+        }
+
+        /**
+         * The top of a loop whose line has already been stepped: one written on a single line, or
+         * a {@code for} header reached again after its update. Only the first is a new step, and
+         * what tells them apart is that nothing else ran since this very point was last passed.
+         */
+        public static void loop(int line, int site, Object[] values) {
+            if (Tracer.ignoring()) return;
+            Tracer.loop(line, site, values);
+        }
+
+        public static void exit(Object result, int site, Object[] values) {
+            if (Tracer.ignoring()) return;
+            Tracer.exit(site, values, true, result);
+        }
+
+        public static void exitVoid(int site, Object[] values) {
+            if (Tracer.ignoring()) return;
+            Tracer.exit(site, values, false, null);
+        }
+
+        /** A frame left by an exception. No step: the reader wrote no return there. */
+        public static void unwind() {
+            if (Tracer.ignoring()) return;
+            Tracer.frames.poll();
+        }
+
+        /** A class finished initialising itself, so its static fields can be read. */
+        public static void ready(int owner) {
+            Statics.ready(owner);
         }
     }
 }
 
-class Tracer {
+// ─────────────────────────────────────────────────────────────────────────────
+// THE RUN
+// ─────────────────────────────────────────────────────────────────────────────
+
+final class Tracer {
     static final int MAX_STEPS = 600;
     static final int MAX_OBJECTS = 400;
-    static final int MAX_DEPTH = 60;
-    static final int MAX_PAYLOAD = 524288;
+    static final int MAX_PAYLOAD = 512 * 1024;
     static final int MAX_STRING = 80;
-
-    static List<Step> steps = new ArrayList<>();
-    static Deque<Frame> frameStack = new ArrayDeque<>();
-    static boolean truncated = false;
-    static boolean stopped = false;
-
-    /**
-     * Identity → heap id, for the WHOLE trace. Heap ids must be stable across steps: the adapt
-     * pipeline compares the root's id BETWEEN steps to decide whether the root rebound to an
-     * unrelated structure (a new test case), and diffs ids to mark new/changed nodes. Python's
-     * harness gets this free from `id(obj)`; the JVM has no comparable stable handle, so identity
-     * is remembered here instead.
-     *
-     * Numbering per step (the original) renumbers by walk order, so the SAME array changes id the
-     * moment the walk order shifts — e.g. entering a method whose `this` is walked first. That
-     * reads downstream as "the root became a different object" and split one plain run into three
-     * phantom test cases, whose first case showed the array before the algorithm had touched it.
-     *
-     * This holds strong references for the run's duration, which is bounded by MAX_STEPS in a
-     * short-lived sandbox process; an id is never recycled, which is the point.
-     */
-    static final IdentityHashMap<Object, String> objectIds = new IdentityHashMap<>();
-    static int idSequence = 0;
-
-    /** The stable id for `v`, minted on first sight anywhere in the trace. */
-    static String idFor(Object v) {
-        String id = objectIds.get(v);
-        if (id == null) {
-            id = String.valueOf(++idSequence);
-            objectIds.put(v, id);
-        }
-        return id;
-    }
-
-    /** Dedup state — collapses duplicate "line" events at the same (line, fn) pair. */
-    static int lastLineEmitted = Integer.MIN_VALUE;
-    static String lastFnEmitted = null;
-    static String lastEventEmitted = null;
+    static final int MAX_MESSAGE = 200;
+    static final long WATCHDOG_MS = 5_000;
+    /** How long a program's own threads may outlive its `main` before the trace is written. */
+    static final long LINGER_MS = 2_000;
 
     static final String USER_SOURCE_B64 = "__SYNAPSE_USER_SOURCE_B64__";
 
-    /** One stack-frame's mutable state: `this` reference (or null for static), and last known locals. */
+    /** One live call: its name, the line it stands on, and its variables as last seen. */
     static final class Frame {
         final String fn;
-        final Object thisRef;
-        LinkedHashMap<String, Object> locals;
-        int lastLine;
-        Frame(String f, Object t) { fn = f; thisRef = t; locals = new LinkedHashMap<>(); }
+        String[] names;
+        Object[] values;
+        int line;
+        int site = -1;
+
+        Frame(String fn, int line, String[] names, Object[] values) {
+            this.fn = fn;
+            this.line = line;
+            this.names = names;
+            this.values = values;
+        }
+    }
+
+    /** Innermost first, which is the order a step lists them in. */
+    static final Deque<Frame> frames = new ArrayDeque<>();
+    /** Each step as finished JSON: the heap is mutable, so a step is written the moment it happens. */
+    static final List<String> steps = Collections.synchronizedList(new ArrayList<>());
+    static int payload = 0;
+    static boolean truncated = false;
+    static boolean waiting = false;
+    static String prompt = "";
+    static String error = null;
+
+    static final Output output = new Output();
+    static final Input input = new Input();
+    private static Thread traced;
+    /** Set while the tracer itself is working, so nothing it calls is mistaken for the program. */
+    private static boolean busy = false;
+    private static boolean flushed = false;
+
+    static boolean ignoring() {
+        return busy || Thread.currentThread() != traced;
+    }
+
+    static void run() {
+        System.setOut(new PrintStream(output, true, StandardCharsets.UTF_8));
+        System.setIn(input);
+        Runtime.getRuntime().addShutdownHook(new Thread(Tracer::flush));
+        try {
+            String source = new String(Base64.getDecoder().decode(USER_SOURCE_B64), StandardCharsets.UTF_8);
+            Program program = Program.compile(source);
+            java.lang.reflect.Method entry = program.entry();
+            Object receiver = null;
+            if (!Modifier.isStatic(entry.getModifiers())) {
+                Constructor<?> constructor = entry.getDeclaringClass().getDeclaredConstructor();
+                constructor.setAccessible(true);
+                receiver = constructor.newInstance();
+            }
+            startWatchdog();
+            traced = Thread.currentThread();
+            Object[] arguments = entry.getParameterCount() == 0 ? new Object[0] : new Object[] {new String[0]};
+            entry.invoke(receiver, arguments);
+            traced = null;
+            awaitOtherThreads();
+        } catch (Refused refused) {
+            fail(refused.kind, refused.getMessage(), refused.line);
+        } catch (InvocationTargetException thrown) {
+            traced = null;
+            ended(thrown.getCause());
+        } catch (Throwable thrown) {
+            traced = null;
+            ended(thrown);
+        }
+        finish();
+    }
+
+    /** The program is not going to run at all, and this is why. */
+    static final class Refused extends Exception {
+        final String kind;
+        final int line;
+
+        Refused(String kind, String message, int line) {
+            super(message);
+            this.kind = kind;
+            this.line = line;
+        }
+    }
+
+    static void fail(String kind, String message, int line) {
+        String text = message == null ? "" : message;
+        if (text.length() > MAX_MESSAGE) text = text.substring(0, MAX_MESSAGE) + "…";
+        StringBuilder json = new StringBuilder("{\"type\":");
+        Json.string(json, kind);
+        json.append(",\"message\":");
+        Json.string(json, text);
+        error = json.append(",\"line\":").append(line).append('}').toString();
     }
 
     /**
-     * Push a frame and emit a `"call"` event. Called once at the top of every traced method body
-     * (after any explicit `super(...)` / `this(...)` in a constructor — JLS §8.8.7).
+     * The program died of {@code thrown}. A Scanner that ran out of input is not a crash but a
+     * question: the program stopped exactly where it wanted a value, and the client can ask for it.
      */
-    public static void enterFrame(String fn, Object thisRef,
-                                  String[] names, Object[] values, int line) {
-        if (stopped) return;
-        try {
-            Frame f = new Frame(fn, thisRef);
-            f.lastLine = line;
-            int n = Math.min(names.length, values.length);
-            for (int i = 0; i < n; i++) f.locals.put(names[i], values[i]);
-            frameStack.push(f);
-            emitStep(line, "call");
-        } catch (Throwable ignored) { }
+    static void ended(Throwable thrown) {
+        Throwable cause = thrown;
+        while (cause instanceof ExceptionInInitializerError && cause.getCause() != null) cause = cause.getCause();
+        StackTraceElement[] stack = cause.getStackTrace();
+        if (cause.getClass() == NoSuchElementException.class && input.ended
+            && Arrays.stream(stack).anyMatch(at -> at.getClassName().equals("java.util.Scanner"))) {
+            waiting = true;
+            prompt = output.unfinishedLine();
+            return;
+        }
+        int line = Arrays.stream(stack)
+            .filter(at -> Weave.isWoven(at.getClassName()) && at.getLineNumber() > 0)
+            .mapToInt(StackTraceElement::getLineNumber)
+            .findFirst()
+            .orElse(0);
+        fail(cause.getClass().getSimpleName(), cause.getMessage(), line);
     }
 
-    /** Emit a `"return"` event then pop the top frame. Fires from each method body's `finally`. */
-    public static void exitFrame() {
-        if (stopped) return;
-        try {
-            if (frameStack.isEmpty()) return;
-            Frame top = frameStack.peek();
-            emitStep(top.lastLine, "return");
-            frameStack.pop();
-        } catch (Throwable ignored) { }
+    // ── the steps ──
+
+    static void push(String fn, int line, String[] names, Object[] values) {
+        frames.push(new Frame(fn, line, names, values));
+        record(line, "call", false, null);
     }
 
-    /**
-     * Per-statement snapshot. Updates the active frame's locals; emits a `"line"` event with dedup
-     * against the immediately-previous line event at the same (line, fn) — the duplicate compound +
-     * wrapped-body snapshot pair (e.g. `if (cond) return x;`) collapses to one step in the UI.
-     */
-    public static void snapshot(int line, String[] names, Object[] values) {
-        if (stopped) return;
+    static void line(int line, int site, Object[] values) {
+        if (arrive(line, site, values)) record(line, "line", false, null);
+    }
+
+    static void loop(int line, int site, Object[] values) {
+        Frame top = frames.peek();
+        boolean again = top != null && top.site == site;
+        if (arrive(line, site, values) && again) record(line, "line", false, null);
+    }
+
+    private static boolean arrive(int line, int site, Object[] values) {
+        Frame top = frames.peek();
+        if (top == null) return false;
+        top.names = Weave.sites.get(site);
+        top.values = values;
+        top.line = line;
+        top.site = site;
+        return true;
+    }
+
+    static void exit(int site, Object[] values, boolean hasResult, Object result) {
+        Frame top = frames.peek();
+        if (top == null) return;
+        top.names = Weave.sites.get(site);
+        top.values = values;
+        record(top.line, "return", hasResult, result);
+        frames.poll();
+    }
+
+    private static void record(int line, String event, boolean hasResult, Object result) {
+        busy = true;
         try {
-            if (frameStack.isEmpty()) return;
-            Frame top = frameStack.peek();
-            top.lastLine = line;
-            top.locals.clear();
-            int n = Math.min(names.length, values.length);
-            for (int i = 0; i < n; i++) top.locals.put(names[i], values[i]);
-            if ("line".equals(lastEventEmitted)
-                && line == lastLineEmitted
-                && top.fn.equals(lastFnEmitted)) {
+            if (steps.size() >= MAX_STEPS) stopHere();
+            Heap heap = new Heap();
+            StringBuilder json = new StringBuilder(512);
+            json.append("{\"line\":").append(line).append(",\"event\":\"").append(event).append("\",\"frames\":[");
+            boolean running = true;
+            for (Frame frame : frames) {
+                if (!running) json.append(',');
+                json.append("{\"fn\":");
+                Json.string(json, frame.fn);
+                json.append(",\"locals\":{");
+                for (int i = 0; i < frame.names.length; i++) {
+                    if (i > 0) json.append(',');
+                    Json.string(json, frame.names[i]);
+                    json.append(':');
+                    heap.value(json, frame.values[i]);
+                }
+                // What the frame hands back, as a local no reader could have written (the space),
+                // so an object returned draws its arrow like any other value.
+                if (running && hasResult) {
+                    if (frame.names.length > 0) json.append(',');
+                    json.append("\"Return value\":");
+                    heap.value(json, result);
+                }
+                json.append("}}");
+                running = false;
+            }
+            json.append("],\"statics\":{");
+            Statics.write(json, heap);
+            json.append("},\"heap\":{");
+            heap.write(json);
+            json.append("},\"out\":").append(output.written).append('}');
+            if (payload + json.length() > MAX_PAYLOAD && !steps.isEmpty()) stopHere();
+            payload += json.length();
+            steps.add(json.toString());
+        } finally {
+            busy = false;
+        }
+    }
+
+    // ── the end ──
+
+    /** A budget is spent. The program ends where its trace does, so the two never disagree. */
+    private static void stopHere() {
+        truncated = true;
+        finish();
+    }
+
+    private static void finish() {
+        flush();
+        Runtime.getRuntime().halt(0);
+    }
+
+    /** Also the shutdown hook, which is how a program that calls `System.exit` keeps its trace. */
+    static synchronized void flush() {
+        if (flushed) return;
+        flushed = true;
+        StringBuilder json = new StringBuilder(payload + 256);
+        json.append("\n__SYNAPSE_HEAP_BEGIN__{\"lang\":\"java\",\"steps\":[");
+        json.append(String.join(",", List.copyOf(steps)));
+        json.append("],\"truncated\":").append(truncated);
+        json.append(",\"inputs\":[").append(String.join(",", input.served)).append(']');
+        json.append(",\"waiting\":").append(waiting).append(",\"prompt\":");
+        Json.string(json, prompt);
+        json.append(",\"error\":").append(error).append("}__SYNAPSE_HEAP_END__\n");
+        output.trace(json.toString());
+    }
+
+    /** Code that never reaches a hook — a deadlock, a long sleep — still gets its trace out. */
+    private static void startWatchdog() {
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(WATCHDOG_MS);
+            } catch (InterruptedException stopped) {
                 return;
             }
-            emitStep(line, "line");
-        } catch (Throwable ignored) { }
+            stopHere();
+        });
+        watchdog.setDaemon(true);
+        watchdog.start();
     }
 
-    /**
-     * Build a Step from the current frame stack — top frame first (innermost / active), matching
-     * the shared `HeapTrace`/`HeapStep.frames` contract (ADR-S029). Each frame's locals are re-walked through the heap so the
-     * latest mutable state of any captured object is reflected in this snapshot.
-     */
-    static void emitStep(int line, String event) {
-        if (steps.size() >= MAX_STEPS) { truncated = true; stopped = true; return; }
-        // The heap is per step (only what this step reaches); the IDS inside it are not — see
-        // `objectIds`. `heap` doubles as the per-step visited set: an entry is inserted BEFORE
-        // its contents are walked, so cycles find it and return a plain Ref.
-        Map<String, HeapObj> heap = new LinkedHashMap<>();
-        List<FrameSnap> snaps = new ArrayList<>();
-        for (Frame fr : frameStack) {
-            LinkedHashMap<String, Object> locals = new LinkedHashMap<>();
-            if (fr.thisRef != null) {
-                locals.put("this", visit(fr.thisRef, heap, 0));
-            }
-            for (Map.Entry<String, Object> e : fr.locals.entrySet()) {
-                locals.put(e.getKey(), visit(e.getValue(), heap, 0));
-            }
-            snaps.add(new FrameSnap(fr.fn, locals));
-        }
-        steps.add(new Step(line, event, snaps, heap));
-        lastLineEmitted = line;
-        lastFnEmitted = frameStack.isEmpty() ? null : frameStack.peek().fn;
-        lastEventEmitted = event;
-    }
-
-    /**
-     * Heap walker. Scalars (boolean / character / number / string) serialise inline; native arrays
-     * become `{type: "array", items}`; all other objects become `{type: "object", cls, fields}` with
-     * declared instance fields expanded via reflection. Synthetic fields (the implicit `this$0` on
-     * inner classes) and static fields are skipped — neither is part of the instance state being
-     * shown. Ids come from `idFor` and are stable for the whole trace; a cycle (or a second path
-     * to the same object) is caught by `heap` already holding the id, since the entry is inserted
-     * before its contents are walked. `MAX_OBJECTS` / `MAX_DEPTH` cap walks over pathological
-     * graphs — a capped object still gets its stable id, it just isn't expanded.
-     */
-    static Object visit(Object v, Map<String, HeapObj> heap, int depth) {
-        if (v == null) return JNull.INSTANCE;
-        if (v instanceof Boolean) return v;
-        if (v instanceof Character) return String.valueOf(((Character) v).charValue());
-        if (v instanceof Number) return v;
-        if (v instanceof String) {
-            String s = (String) v;
-            return s.length() <= MAX_STRING ? s : s.substring(0, MAX_STRING) + "…";
-        }
-        String id = idFor(v);
-        if (heap.containsKey(id)) return new Ref(id);
-        if (heap.size() >= MAX_OBJECTS || depth >= MAX_DEPTH) {
-            truncated = true;
-            return new Ref(id);
-        }
-        HeapObj obj = new HeapObj();
-        heap.put(id, obj);
-        Class<?> cls = v.getClass();
-        if (cls.isArray()) {
-            obj.type = "array";
-            obj.items = new ArrayList<>();
-            int len = java.lang.reflect.Array.getLength(v);
-            int cap = Math.min(len, MAX_OBJECTS);
-            for (int i = 0; i < cap; i++) {
-                Object elt = java.lang.reflect.Array.get(v, i);
-                obj.items.add(visit(elt, heap, depth + 1));
-            }
-            if (len > cap) truncated = true;
-        } else {
-            obj.type = "object";
-            obj.cls = userVisibleClassName(cls);
-            LinkedHashMap<String, Object> fields = new LinkedHashMap<>();
-            for (Field f : cls.getDeclaredFields()) {
-                if (f.isSynthetic()) continue;
-                if ((f.getModifiers() & Modifier.STATIC) != 0) continue;
-                try {
-                    f.setAccessible(true);
-                    Object fv = f.get(v);
-                    fields.put(f.getName(), visit(fv, heap, depth + 1));
-                } catch (Throwable ignored) { }
-            }
-            obj.fields = fields;
-        }
-        return new Ref(id);
-    }
-
-    /**
-     * Display name for a class — strip the `_SynUser_` prefix the rewriter added to top-level user
-     * types, so the locals panel shows `Node`, not `_SynUser_Node`.
-     */
-    static String userVisibleClassName(Class<?> cls) {
-        String simple = cls.getSimpleName();
-        if (simple.startsWith(Rewriter.USER_CLASS_PREFIX)) {
-            return simple.substring(Rewriter.USER_CLASS_PREFIX.length());
-        }
-        return simple;
-    }
-
-    /**
-     * Drive the whole rewrite-compile-run cycle. The rewriter renames all top-level user types to
-     * `_SynUser_<orig>` so they don't collide with harness names; the compiled bytes are defined into
-     * Tracer's own loader so `Tracer.snapshot` / `Tracer.enterFrame` resolve cross-class without an
-     * `IllegalAccessError` (the Slice 4 cross-loader bug).
-     */
-    static void run() throws Throwable {
-        String source = new String(Base64.getDecoder().decode(USER_SOURCE_B64), StandardCharsets.UTF_8);
-        Rewriter.Result r = Rewriter.rewrite(source);
-        Map<String, byte[]> classes = compileToBytes(r.rewritten, r.entrypointClass);
-        byte[] entrypointBytes = classes.get(r.entrypointClass);
-        if (entrypointBytes == null) {
-            throw new RuntimeException(
-                "Compiled bytecode missing for entrypoint class " + r.entrypointClass
-            );
-        }
-        MethodHandles.Lookup lookup = MethodHandles.lookup();
-        Class<?> userMain = lookup.defineClass(entrypointBytes);
-        for (Map.Entry<String, byte[]> e : classes.entrySet()) {
-            if (!e.getKey().equals(r.entrypointClass)) {
-                lookup.defineClass(e.getValue());
-            }
-        }
-        Method mainMethod = userMain.getMethod("main", String[].class);
-        mainMethod.invoke(null, (Object) new String[0]);
-    }
-
-    /**
-     * Compile the rewritten user source to in-memory bytecode. The source file is named after the
-     * entrypoint class so Java's "public class X must live in X.java" rule is satisfied. The host JVM's
-     * class path is forwarded so the rewritten user code can resolve `Tracer` by simple name.
-     */
-    static Map<String, byte[]> compileToBytes(String source, String entrypointClass) throws Exception {
-        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        if (compiler == null) {
-            throw new RuntimeException("No system Java compiler — jdk.compiler missing on this backend.");
-        }
-        StandardJavaFileManager std =
-            compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8);
-        InMemoryFileManager fm = new InMemoryFileManager(std);
-        InMemorySource src = new InMemorySource(entrypointClass, source);
-        DiagnosticCollector<JavaFileObject> diags = new DiagnosticCollector<>();
-        List<String> options = Arrays.asList(
-            "-classpath", System.getProperty("java.class.path", ".")
-        );
-        CompilationTask task = compiler.getTask(
-            null, fm, diags, options, null, Collections.singletonList(src)
-        );
-        Boolean ok = task.call();
-        if (ok == null || !ok.booleanValue()) {
-            StringBuilder msg = new StringBuilder("Trace harness failed to compile user source:\n");
-            for (Diagnostic<? extends JavaFileObject> d : diags.getDiagnostics()) {
-                msg.append(d.toString()).append('\n');
-            }
-            throw new RuntimeException(msg.toString());
-        }
-        return fm.bytesByName();
-    }
-
-    static void flush(PrintStream out) {
-        out.print("\n__SYNAPSE_HEAP_BEGIN__");
-        out.print(buildJson());
-        out.print("__SYNAPSE_HEAP_END__\n");
-    }
-
-    /** Quarter-drop truncation loop matching the Python harness's payload-size guard.
-     *  Drops the LAST quarter so the algorithm's setup + first iterations survive — the
-     *  "showing the first part of the run" banner the modal renders depends on this. */
-    static String buildJson() {
-        while (true) {
-            StringBuilder sb = new StringBuilder();
-            writeTrace(sb);
-            if (sb.length() <= MAX_PAYLOAD || steps.size() <= 1) return sb.toString();
-            int drop = steps.size() / 4 + 1;
-            steps = new ArrayList<>(steps.subList(0, steps.size() - drop));
-            truncated = true;
+    private static void awaitOtherThreads() throws InterruptedException {
+        long deadline = System.nanoTime() + LINGER_MS * 1_000_000;
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread == Thread.currentThread() || thread.isDaemon() || thread.getName().equals("DestroyJavaVM")) continue;
+            long left = (deadline - System.nanoTime()) / 1_000_000;
+            if (left > 0) thread.join(left);
         }
     }
-
-    static void writeTrace(StringBuilder sb) {
-        sb.append("{\"steps\":[");
-        for (int i = 0; i < steps.size(); i++) {
-            if (i > 0) sb.append(',');
-            writeStep(sb, steps.get(i));
-        }
-        sb.append("],\"truncated\":").append(truncated).append('}');
-    }
-
-    static void writeStep(StringBuilder sb, Step s) {
-        sb.append("{\"line\":").append(s.line);
-        sb.append(",\"event\":\"").append(s.event).append("\",\"frames\":[");
-        for (int i = 0; i < s.frames.size(); i++) {
-            if (i > 0) sb.append(',');
-            FrameSnap f = s.frames.get(i);
-            sb.append("{\"fn\":");
-            writeStr(sb, f.fn);
-            sb.append(",\"locals\":{");
-            boolean first = true;
-            for (Map.Entry<String, Object> e : f.locals.entrySet()) {
-                if (!first) sb.append(',');
-                first = false;
-                writeStr(sb, e.getKey());
-                sb.append(':');
-                writeVal(sb, e.getValue());
-            }
-            sb.append("}}");
-        }
-        sb.append("],\"heap\":{");
-        boolean first = true;
-        for (Map.Entry<String, HeapObj> e : s.heap.entrySet()) {
-            if (!first) sb.append(',');
-            first = false;
-            writeStr(sb, e.getKey());
-            sb.append(':');
-            writeHeap(sb, e.getValue());
-        }
-        sb.append("}}");
-    }
-
-    static void writeHeap(StringBuilder sb, HeapObj o) {
-        sb.append("{\"type\":\"").append(o.type).append('"');
-        if (o.items != null) {
-            sb.append(",\"items\":[");
-            for (int i = 0; i < o.items.size(); i++) {
-                if (i > 0) sb.append(',');
-                writeVal(sb, o.items.get(i));
-            }
-            sb.append(']');
-        }
-        if (o.cls != null) {
-            sb.append(",\"cls\":");
-            writeStr(sb, o.cls);
-            sb.append(",\"fields\":{");
-            if (o.fields != null) {
-                boolean first = true;
-                for (Map.Entry<String, Object> e : o.fields.entrySet()) {
-                    if (!first) sb.append(',');
-                    first = false;
-                    writeStr(sb, e.getKey());
-                    sb.append(':');
-                    writeVal(sb, e.getValue());
-                }
-            }
-            sb.append('}');
-        }
-        sb.append('}');
-    }
-
-    static void writeVal(StringBuilder sb, Object v) {
-        if (v == JNull.INSTANCE || v == null) {
-            sb.append("null");
-        } else if (v instanceof Ref) {
-            sb.append("{\"ref\":\"").append(((Ref) v).id).append("\"}");
-        } else if (v instanceof Boolean) {
-            sb.append(((Boolean) v).booleanValue() ? "true" : "false");
-        } else if (v instanceof Number) {
-            Number n = (Number) v;
-            if (n instanceof Double || n instanceof Float) {
-                double d = n.doubleValue();
-                if (Double.isNaN(d) || Double.isInfinite(d)) writeStr(sb, n.toString());
-                else sb.append(n.toString());
-            } else {
-                sb.append(n.toString());
-            }
-        } else if (v instanceof String) {
-            writeStr(sb, (String) v);
-        } else {
-            writeStr(sb, String.valueOf(v));
-        }
-    }
-
-    static void writeStr(StringBuilder sb, String s) {
-        sb.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '"') sb.append("\\\"");
-            else if (c == '\\') sb.append("\\\\");
-            else if (c == '\n') sb.append("\\n");
-            else if (c == '\r') sb.append("\\r");
-            else if (c == '\t') sb.append("\\t");
-            else if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
-            else sb.append(c);
-        }
-        sb.append('"');
-    }
-
-    static final class Step {
-        int line; String event; List<FrameSnap> frames; Map<String, HeapObj> heap;
-        Step(int l, String e, List<FrameSnap> f, Map<String, HeapObj> h) {
-            line = l; event = e; frames = f; heap = h;
-        }
-    }
-    static final class FrameSnap {
-        String fn; LinkedHashMap<String, Object> locals;
-        FrameSnap(String n, LinkedHashMap<String, Object> l) { fn = n; locals = l; }
-    }
-    static final class HeapObj {
-        String type; String cls; List<Object> items; Map<String, Object> fields;
-    }
-    static final class Ref { final String id; Ref(String i) { id = i; } }
-    enum JNull { INSTANCE }
 }
 
-class InMemorySource extends SimpleJavaFileObject {
-    private final String code;
-    InMemorySource(String className, String code) {
-        super(URI.create("mem:///" + className + ".java"), Kind.SOURCE);
-        this.code = code;
-    }
-    @Override public CharSequence getCharContent(boolean ignore) { return code; }
-}
+// ─────────────────────────────────────────────────────────────────────────────
+// STDIN AND STDOUT
+// ─────────────────────────────────────────────────────────────────────────────
 
-class InMemoryClass extends SimpleJavaFileObject {
-    final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    InMemoryClass(String binaryName) {
-        super(URI.create("mem:///" + binaryName.replace('.', '/') + ".class"), Kind.CLASS);
-    }
-    @Override public OutputStream openOutputStream() { return out; }
-    byte[] bytes() { return out.toByteArray(); }
-}
-
-class InMemoryFileManager extends ForwardingJavaFileManager<JavaFileManager> {
-    private final Map<String, InMemoryClass> classes = new HashMap<>();
-
-    InMemoryFileManager(JavaFileManager fm) { super(fm); }
+/** Stdout that COUNTS, in bytes: a step records how much had been printed when it ran. */
+final class Output extends OutputStream {
+    private final OutputStream real = new BufferedOutputStream(new FileOutputStream(FileDescriptor.out), 1 << 16);
+    private final ByteArrayOutputStream lastLine = new ByteArrayOutputStream();
+    int written = 0;
 
     @Override
-    public JavaFileObject getJavaFileForOutput(Location loc,
-                                               String className,
-                                               Kind kind,
-                                               FileObject sibling) throws IOException {
-        if (kind == Kind.CLASS) {
-            InMemoryClass c = new InMemoryClass(className);
-            classes.put(className, c);
-            return c;
-        }
-        return super.getJavaFileForOutput(loc, className, kind, sibling);
+    public synchronized void write(int b) throws IOException {
+        written++;
+        if (b == '\n') lastLine.reset();
+        else lastLine.write(b);
+        real.write(b);
     }
 
-    Map<String, byte[]> bytesByName() {
-        Map<String, byte[]> out = new HashMap<>();
-        for (Map.Entry<String, InMemoryClass> e : classes.entrySet()) {
-            out.put(e.getKey(), e.getValue().bytes());
+    @Override
+    public synchronized void write(byte[] bytes, int from, int length) throws IOException {
+        for (int i = from; i < from + length; i++) write(bytes[i]);
+    }
+
+    /** What the program printed without ending the line, which is how a Java program asks. */
+    synchronized String unfinishedLine() {
+        return lastLine.toString(StandardCharsets.UTF_8);
+    }
+
+    /** A line was read. In a terminal the reader's Enter would have ended the prompt's own line. */
+    synchronized void answered() {
+        lastLine.reset();
+    }
+
+    synchronized void trace(String json) {
+        try {
+            real.write(json.getBytes(StandardCharsets.UTF_8));
+            real.flush();
+        } catch (IOException closed) {
+            // Nobody is reading; there is nothing left to tell them.
         }
-        return out;
     }
 }
 
 /**
- * Walks the parsed user source and emits text edits. Three kinds:
- *
- *   - **Class rename** — every top-level user type declaration (class / interface / enum / record) is
- *     prefixed with `_SynUser_` so user names can't collide with harness names like `Tracer`,
- *     `InMemoryFileManager`, …. A first pass over the compilation unit's `getTypeDecls()` populates
- *     `userClassNames`; the main scan then emits a rename edit at every `IdentifierTree` whose name
- *     matches.
- *   - **Snapshot splice** — `Tracer.snapshot(line, names, values)` precedes every statement in every
- *     method body. Unbraced `if/while/for/do` bodies are wrapped in `{}` first so the splice lands in
- *     a real block.
- *   - **Frame-stack wrapping** — each method body becomes
- *     `{ Tracer.enterFrame(...); try { … } finally { Tracer.exitFrame(); } }`. For constructors with
- *     an explicit `super(...)` / `this(...)` first statement, the enterFrame insertion shifts to
- *     immediately after that statement to honour JLS §8.8.7.
- *
- * Lambdas and anonymous class bodies are NOT instrumented (deferred — see plan §Slice 5). Identifier
- * renames continue to apply inside them so references resolve.
- *
- * Edits are sorted descending by `(offset, tiebreak)` then applied via `StringBuilder.insert`. Higher
- * tiebreak = applied first = ends up further RIGHT at a shared offset. Tiebreak ladder (Slice 5):
- *     TB_FINALLY (2) > TB_SNAPSHOT (1) > TB_OPEN_BRACE/TB_DEFAULT (0) > TB_ENTER_FRAME (-1)
- * so at any one offset the layout is `enterFrame ; openBrace ; snapshot ; ... ; finally`.
+ * Stdin that hands over ONE LINE per read and logs it. A Scanner fills its buffer from whatever a
+ * read returns, so given everything it would take everything, and the log could not say which step
+ * read which line. {@code available()} is 0 at a line's end for the same reason: a decoder keeps
+ * reading for as long as more is available.
  */
-class Rewriter {
+final class Input extends InputStream {
+    private final InputStream real = new BufferedInputStream(new FileInputStream(FileDescriptor.in));
+    private byte[] line = new byte[0];
+    private int at = 0;
+    boolean ended = false;
+    /** Each line served, as {@code {"v": text, "at": the step that read it}}. */
+    final List<String> served = new ArrayList<>();
 
-    static final int TB_FINALLY = 2;
-    static final int TB_SNAPSHOT = 1;
-    static final int TB_OPEN_BRACE = 0;
-    static final int TB_DEFAULT = 0;
-    static final int TB_ENTER_FRAME = -1;
-
-    /** Prefix used to rename user types so they can't shadow harness class names. */
-    static final String USER_CLASS_PREFIX = "_SynUser_";
-
-    static final class Result {
-        String rewritten;
-        String entrypointClass;
+    private boolean fill() throws IOException {
+        if (at < line.length) return true;
+        ByteArrayOutputStream next = new ByteArrayOutputStream();
+        for (int b = real.read(); b != -1; b = real.read()) {
+            next.write(b);
+            if (b == '\n') break;
+        }
+        if (next.size() == 0) {
+            ended = true;
+            return false;
+        }
+        line = next.toByteArray();
+        at = 0;
+        Tracer.output.answered();
+        StringBuilder json = new StringBuilder("{\"v\":");
+        Json.string(json, next.toString(StandardCharsets.UTF_8).replaceAll("\\r?\\n$", ""));
+        served.add(json.append(",\"at\":").append(Math.max(Tracer.steps.size() - 1, 0)).append('}').toString());
+        return true;
     }
 
-    static final class Edit {
-        final int offset;
-        final int tiebreak;
-        final String text;
-        Edit(int o, int t, String s) { offset = o; tiebreak = t; text = s; }
+    @Override
+    public synchronized int read() throws IOException {
+        return fill() ? line[at++] & 0xff : -1;
     }
 
-    static Result rewrite(String source) throws Exception {
-        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-        if (compiler == null) {
-            throw new RuntimeException("No system Java compiler — jdk.compiler missing on this backend.");
-        }
-        StandardJavaFileManager fm =
-            compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8);
-        InMemorySource src = new InMemorySource("UserSourceParse", source);
-        DiagnosticCollector<JavaFileObject> diags = new DiagnosticCollector<>();
-        JavacTask task = (JavacTask) compiler.getTask(
-            null, fm, diags, null, null, Collections.singletonList(src)
-        );
-        Iterator<? extends CompilationUnitTree> it = task.parse().iterator();
-        if (!it.hasNext()) {
-            throw new RuntimeException("Tracer parse pass produced no compilation unit.");
-        }
-        CompilationUnitTree unit = it.next();
-        SourcePositions positions = Trees.instance(task).getSourcePositions();
-
-        Walker walker = new Walker(source, unit, positions);
-        walker.collectTopLevelTypes();
-        walker.scan(unit, null);
-
-        if (walker.entrypointClass == null) {
-            throw new RuntimeException(
-                "Tracer needs a `public static void main(String[] args)` method to instrument."
-            );
-        }
-
-        walker.edits.sort((a, b) -> {
-            int c = Integer.compare(b.offset, a.offset);
-            if (c != 0) return c;
-            return Integer.compare(b.tiebreak, a.tiebreak);
-        });
-        StringBuilder sb = new StringBuilder(source);
-        for (Edit e : walker.edits) {
-            sb.insert(e.offset, e.text);
-        }
-        Result r = new Result();
-        r.rewritten = sb.toString();
-        r.entrypointClass = walker.entrypointClass;
-        return r;
+    @Override
+    public synchronized int read(byte[] into, int from, int length) throws IOException {
+        if (length == 0) return 0;
+        if (!fill()) return -1;
+        int count = Math.min(length, line.length - at);
+        System.arraycopy(line, at, into, from, count);
+        at += count;
+        return count;
     }
 
-    static final class Walker extends TreeScanner<Void, Void> {
-        final String source;
-        final CompilationUnitTree unit;
-        final SourcePositions positions;
-        final List<Edit> edits = new ArrayList<>();
-        /** Names of every top-level user type — drives identifier renaming in visitIdentifier. */
-        final Set<String> userClassNames = new HashSet<>();
-        /** Source offsets of top-level type-name tokens — used to suppress double-rename of decls. */
-        final Set<Integer> topLevelNamePositions = new HashSet<>();
-        final Deque<List<String>> scopes = new ArrayDeque<>();
-        /** Offsets already carrying a snapshot — so a multi-declarator's sibling decls emit only one. */
-        final Set<Integer> snapshotOffsets = new HashSet<>();
-        String currentFn = null;
-        String currentClass = null;
-        /** Renamed name of the class declaring `main(String[])` — what `Class.forName` resolves to. */
-        String entrypointClass = null;
-        /** Depth of enclosing lambda / anonymous-class bodies; non-zero ⇒ skip instrumentation. */
-        int lambdaOrAnonDepth = 0;
+    @Override
+    public synchronized int available() {
+        return line.length - at;
+    }
+}
 
-        Walker(String src, CompilationUnitTree u, SourcePositions p) {
-            source = src; unit = u; positions = p;
+// ─────────────────────────────────────────────────────────────────────────────
+// THE HEAP
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Everything one step can reach, written breadth-first so a long linked list needs no depth cap. */
+final class Heap {
+    /**
+     * Identity → id, for the WHOLE trace. Ids must be stable between steps: the client compares a
+     * root's id across them to decide whether it rebound to an unrelated structure, which is a new
+     * test case, and diffs them to mark what is new. Numbering each step by walk order changed an
+     * array's id the moment a method with a `this` was entered, and split one run into three
+     * phantom cases. The strong references are bounded by MAX_STEPS in a short-lived process, and
+     * an id is never reused, which is the point.
+     */
+    private static final IdentityHashMap<Object, String> ids = new IdentityHashMap<>();
+
+    private final Set<String> seen = new HashSet<>();
+    private final Deque<Object> queue = new ArrayDeque<>();
+
+    /** A value where it is held: itself when it is simple, a reference when it is an object. */
+    void value(StringBuilder json, Object v) {
+        switch (v) {
+            case null -> json.append("null");
+            case Boolean b -> json.append(b.booleanValue());
+            case Character c -> tagged(json, "ch", c.toString());
+            case String s -> Json.string(json, clip(s));
+            case Double d when !Double.isFinite(d) -> tagged(json, "word", d.toString());
+            case Float f when !Float.isFinite(f) -> tagged(json, "word", f.toString());
+            case Byte _, Short _, Integer _, Long _, Float _, Double _ -> json.append(v);
+            // A constant is known by its name, and a value type by what it prints as.
+            case Enum<?> e -> tagged(json, "word", e.name());
+            case Object o when isWord(o) -> tagged(json, "word", clip(o.toString()));
+            default -> reference(json, v);
         }
+    }
 
-        /**
-         * First-pass over the compilation unit's top-level declarations: record every user type name
-         * and emit a rename edit at its name token. Run BEFORE the main scan so `userClassNames` is
-         * fully populated when `visitIdentifier` starts firing.
-         */
-        void collectTopLevelTypes() {
-            for (Tree decl : unit.getTypeDecls()) {
-                if (!(decl instanceof ClassTree)) continue;
-                ClassTree ct = (ClassTree) decl;
-                String name = ct.getSimpleName().toString();
-                if (name.isEmpty()) continue;
-                int pos = findClassNamePosition(ct, name);
-                if (pos < 0) continue;
-                userClassNames.add(name);
-                topLevelNamePositions.add(pos);
-                edits.add(new Edit(pos, TB_DEFAULT, USER_CLASS_PREFIX));
-            }
-        }
+    private static void tagged(StringBuilder json, String tag, String text) {
+        json.append("{\"").append(tag).append("\":");
+        Json.string(json, text);
+        json.append('}');
+    }
 
-        @Override
-        public Void visitClass(ClassTree node, Void p) {
-            String prev = currentClass;
-            currentClass = node.getSimpleName().toString();
-            Void r = super.visitClass(node, p);
-            currentClass = prev;
-            return r;
-        }
+    /** The JDK's own value types. Never a class the reader wrote, whose `toString` is their code. */
+    private static boolean isWord(Object v) {
+        if (Program.isReaders(v.getClass())) return false;
+        return v instanceof Number || v instanceof Optional<?> || v instanceof UUID
+            || v.getClass().getPackageName().equals("java.time");
+    }
 
-        /** Skip imports — qualified import-path identifiers must never be renamed. */
-        @Override
-        public Void visitImport(ImportTree node, Void p) { return null; }
+    private static String clip(String text) {
+        return text.length() <= Tracer.MAX_STRING ? text : text.substring(0, Tracer.MAX_STRING) + "…";
+    }
 
-        @Override
-        public Void visitIdentifier(IdentifierTree node, Void p) {
-            String name = node.getName().toString();
-            if (userClassNames.contains(name)) {
-                long pos = positions.getStartPosition(unit, node);
-                if (pos >= 0 && !topLevelNamePositions.contains((int) pos)) {
-                    edits.add(new Edit((int) pos, TB_DEFAULT, USER_CLASS_PREFIX));
-                }
-            }
-            return super.visitIdentifier(node, p);
-        }
+    private void reference(StringBuilder json, Object v) {
+        String id = ids.computeIfAbsent(v, _ -> String.valueOf(ids.size() + 1));
+        json.append("{\"ref\":\"").append(id).append("\"}");
+        if (seen.size() < Tracer.MAX_OBJECTS && seen.add(id)) queue.add(v);
+    }
 
-        /** Lambdas: recurse for identifier renames but don't instrument statements. */
-        @Override
-        public Void visitLambdaExpression(LambdaExpressionTree node, Void p) {
-            lambdaOrAnonDepth++;
+    void write(StringBuilder json) {
+        for (boolean first = true; !queue.isEmpty(); first = false) {
+            Object v = queue.poll();
+            if (!first) json.append(',');
+            json.append('"').append(ids.get(v)).append("\":");
+            int start = json.length();
             try {
-                return super.visitLambdaExpression(node, p);
-            } finally {
-                lambdaOrAnonDepth--;
+                object(json, v);
+            } catch (RuntimeException unreadable) {
+                // A view over a list that has since changed refuses to be read. It is still there.
+                json.setLength(start);
+                fields(json, v, List.of());
             }
         }
+    }
 
-        /** Anonymous-class bodies: rename refs inside, but skip statement instrumentation. */
-        @Override
-        public Void visitNewClass(NewClassTree node, Void p) {
-            scan(node.getEnclosingExpression(), p);
-            scan(node.getIdentifier(), p);
-            for (Tree arg : node.getTypeArguments()) scan(arg, p);
-            for (Tree arg : node.getArguments()) scan(arg, p);
-            if (node.getClassBody() != null) {
-                lambdaOrAnonDepth++;
-                try {
-                    scan(node.getClassBody(), p);
-                } finally {
-                    lambdaOrAnonDepth--;
+    private void object(StringBuilder json, Object v) {
+        Class<?> cls = v.getClass();
+        if (cls.isArray()) {
+            int length = Array.getLength(v);
+            items(json, "array", arrayName(cls, length), index -> Array.get(v, index), length);
+        } else if (cls.isHidden()) {
+            json.append("{\"type\":\"function\",\"sig\":\"lambda\"}");
+        } else if (v instanceof Map<?, ?> map && isJdks(cls, "entrySet")) {
+            entries(json, map);
+        } else if (v instanceof Collection<?> collection && isJdks(cls, "iterator")) {
+            // Through its public face: how an ArrayList keeps its elements is not the reader's.
+            Object[] all = collection.stream().limit(Tracer.MAX_OBJECTS).toArray();
+            items(json, v instanceof Set ? "set" : "list", publicName(cls), index -> all[index], all.length);
+        } else if (v instanceof Map.Entry<?, ?> entry && !Program.isReaders(cls)) {
+            json.append("{\"type\":\"object\",\"cls\":\"Map.Entry\",\"fields\":{\"key\":");
+            value(json, entry.getKey());
+            json.append(",\"value\":");
+            value(json, entry.getValue());
+            json.append("}}");
+        } else if (v instanceof StringBuilder || v instanceof StringBuffer) {
+            json.append("{\"type\":\"object\",\"cls\":\"").append(cls.getSimpleName()).append("\",\"fields\":{\"value\":");
+            Json.string(json, clip(v.toString()));
+            json.append("}}");
+        } else {
+            fields(json, v, instanceFields(cls));
+        }
+    }
+
+    /** Whether {@code method} is the JDK's, so reading through it runs none of the reader's code. */
+    private static boolean isJdks(Class<?> cls, String method) {
+        try {
+            return !Program.isReaders(cls.getMethod(method).getDeclaringClass());
+        } catch (NoSuchMethodException absent) {
+            return false;
+        }
+    }
+
+    private void items(StringBuilder json, String type, String name, java.util.function.IntFunction<Object> at, int length) {
+        json.append("{\"type\":\"").append(type).append("\",\"cls\":");
+        Json.string(json, name);
+        json.append(",\"items\":[");
+        for (int i = 0; i < Math.min(length, Tracer.MAX_OBJECTS); i++) {
+            if (i > 0) json.append(',');
+            value(json, at.apply(i));
+        }
+        json.append("]}");
+    }
+
+    private void entries(StringBuilder json, Map<?, ?> map) {
+        json.append("{\"type\":\"dict\",\"cls\":");
+        Json.string(json, publicName(map.getClass()));
+        json.append(",\"entries\":[");
+        int written = 0;
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (written == Tracer.MAX_OBJECTS) break;
+            json.append(written++ == 0 ? "[" : ",[");
+            value(json, entry.getKey());
+            json.append(',');
+            value(json, entry.getValue());
+            json.append(']');
+        }
+        json.append("]}");
+    }
+
+    private void fields(StringBuilder json, Object v, List<Field> fields) {
+        json.append("{\"type\":\"object\",\"cls\":");
+        Json.string(json, publicName(v.getClass()));
+        json.append(",\"fields\":{");
+        boolean first = true;
+        for (Field field : fields) {
+            Object held;
+            try {
+                field.setAccessible(true);
+                held = field.get(v);
+            } catch (ReflectiveOperationException | RuntimeException closed) {
+                continue;
+            }
+            if (!first) json.append(',');
+            first = false;
+            Json.string(json, field.getName());
+            json.append(':');
+            value(json, held);
+        }
+        json.append("}}");
+    }
+
+    /** The fields the reader declared, inherited ones first. A library object keeps its own. */
+    private static List<Field> instanceFields(Class<?> cls) {
+        List<Field> found = new ArrayList<>();
+        for (Class<?> c = cls; c != null && Program.isReaders(c); c = c.getSuperclass()) {
+            List<Field> own = Arrays.stream(c.getDeclaredFields())
+                .filter(f -> !f.isSynthetic() && !Modifier.isStatic(f.getModifiers()))
+                .toList();
+            found.addAll(0, own);
+        }
+        return found;
+    }
+
+    /** {@code int[7]}, {@code int[3][]}: the length is what the reader is about to index by. */
+    private static String arrayName(Class<?> cls, int length) {
+        String element = cls.getComponentType().getSimpleName();
+        int dims = element.indexOf('[');
+        return dims < 0
+            ? element + "[" + length + "]"
+            : element.substring(0, dims) + "[" + length + "]" + element.substring(dims);
+    }
+
+    /** The name the reader knows a class by: a private one inside the JDK reads as its interface. */
+    static String publicName(Class<?> cls) {
+        if (Program.isReaders(cls)) {
+            if (!cls.isAnonymousClass()) return cls.getSimpleName();
+            Class<?>[] faces = cls.getInterfaces();
+            return "anonymous " + (faces.length > 0 ? faces[0] : cls.getSuperclass()).getSimpleName();
+        }
+        boolean open = true;
+        for (Class<?> c = cls; c != null; c = c.getEnclosingClass()) open &= Modifier.isPublic(c.getModifiers());
+        if (open) return cls.getSimpleName();
+        for (Class<?> face : List.of(List.class, Set.class, Map.class, Deque.class, Queue.class, Collection.class, Iterator.class)) {
+            if (face.isAssignableFrom(cls)) return face.getSimpleName();
+        }
+        return cls.getSimpleName();
+    }
+}
+
+/**
+ * The static fields of the reader's classes. Reading one INITIALISES its class, which would run a
+ * `static {}` block before the program reaches it, so a class is read only once it has initialised
+ * itself — or from the start, when it has nothing to run.
+ */
+final class Statics {
+    private static final Set<Integer> known = new HashSet<>();
+    private static final List<Field> fields = new ArrayList<>();
+
+    static void ready(int owner) {
+        if (!known.add(owner)) return;
+        try {
+            Class<?> cls = Class.forName(Weave.owners.get(owner), false, Program.loader);
+            for (Field field : cls.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers()) || field.isSynthetic() || field.isEnumConstant()) continue;
+                field.setAccessible(true);
+                fields.add(field);
+            }
+        } catch (ReflectiveOperationException | LinkageError unreadable) {
+            // Its fields stay out of the picture; the program is unaffected.
+        }
+    }
+
+    static void write(StringBuilder json, Heap heap) {
+        boolean first = true;
+        for (Field field : fields) {
+            Object held;
+            try {
+                held = field.get(null);
+            } catch (ReflectiveOperationException | LinkageError unreadable) {
+                continue;
+            }
+            if (!first) json.append(',');
+            first = false;
+            Json.string(json, field.getDeclaringClass().getSimpleName() + "." + field.getName());
+            json.append(':');
+            heap.value(json, held);
+        }
+    }
+}
+
+final class Json {
+    static void string(StringBuilder json, String text) {
+        json.append('"');
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            switch (c) {
+                case '"' -> json.append("\\\"");
+                case '\\' -> json.append("\\\\");
+                case '\n' -> json.append("\\n");
+                case '\r' -> json.append("\\r");
+                case '\t' -> json.append("\\t");
+                default -> {
+                    boolean paired = Character.isHighSurrogate(c)
+                        ? i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))
+                        : i > 0 && Character.isHighSurrogate(text.charAt(i - 1));
+                    // Half of a surrogate pair is a legal Java char and not legal UTF-8.
+                    if (Character.isSurrogate(c) && !paired) json.append('\ufffd');
+                    else if (c < 0x20) json.append(String.format("\\u%04x", (int) c));
+                    else json.append(c);
                 }
             }
-            return null;
+        }
+        json.append('"');
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE READER'S PROGRAM, COMPILED AND LOADED
+// ─────────────────────────────────────────────────────────────────────────────
+
+final class Program {
+    static Loader loader;
+
+    /** Where a method or a lambda sits in the source, which its bytecode does not record. */
+    record Declaration(String name, int from, int to, int line, int close) {}
+
+    /** The reader's own classes first, so none of theirs can be mistaken for one of these. */
+    static final class Loader extends ClassLoader {
+        private final Map<String, byte[]> classes;
+
+        Loader(Map<String, byte[]> classes) {
+            super(Program.class.getClassLoader());
+            this.classes = classes;
         }
 
         @Override
-        public Void visitMethod(MethodTree node, Void p) {
-            // Scan non-body parts so parameter / return / throws types get renamed.
-            if (node.getModifiers() != null) scan(node.getModifiers(), p);
-            if (node.getReturnType() != null) scan(node.getReturnType(), p);
-            if (node.getTypeParameters() != null) {
-                for (Tree tp : node.getTypeParameters()) scan(tp, p);
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            synchronized (getClassLoadingLock(name)) {
+                byte[] bytes = classes.get(name);
+                if (bytes == null) return super.loadClass(name, resolve);
+                Class<?> loaded = findLoadedClass(name);
+                return loaded != null ? loaded : defineClass(name, bytes, 0, bytes.length);
             }
-            if (node.getParameters() != null) {
-                for (VariableTree pv : node.getParameters()) scan(pv, p);
-            }
-            if (node.getThrows() != null) {
-                for (Tree t : node.getThrows()) scan(t, p);
-            }
-            if (node.getDefaultValue() != null) scan(node.getDefaultValue(), p);
-
-            BlockTree body = node.getBody();
-            if (body == null) return null;
-
-            if (lambdaOrAnonDepth > 0) {
-                // Inside a lambda / anonymous class — recurse for identifier renames only.
-                scan(body, p);
-                return null;
-            }
-
-            String name = node.getName().toString();
-            // `Modifier` is ambiguous — `java.lang.reflect.Modifier` (used in the heap walker for
-            // `Field.getModifiers() & Modifier.STATIC`) wins the wildcard-import contest. The AST
-            // flag is from a different package, so qualify it explicitly.
-            boolean isStatic = node.getModifiers().getFlags()
-                .contains(javax.lang.model.element.Modifier.STATIC);
-
-            // Entrypoint: the first `public static void main(String[] args)` in a top-level class.
-            if ("main".equals(name)
-                && isStatic
-                && node.getParameters().size() == 1
-                && entrypointClass == null
-                && currentClass != null
-                && userClassNames.contains(currentClass)) {
-                entrypointClass = USER_CLASS_PREFIX + currentClass;
-            }
-
-            String prevFn = currentFn;
-            currentFn = name;
-            scopes.push(new ArrayList<>());
-            for (VariableTree v : node.getParameters()) {
-                scopes.peek().add(v.getName().toString());
-            }
-            emitMethodEntryExit(node, body, isStatic);
-            scan(body, p);
-            scopes.pop();
-            currentFn = prevFn;
-            return null;
         }
+    }
 
-        /**
-         * Emit `Tracer.enterFrame(...);try{` after the body's `{` and `}finally{Tracer.exitFrame();}`
-         * before the body's `}`. For a constructor whose first statement is `super(...)` / `this(...)`
-         * the enterFrame shifts to AFTER that statement (JLS §8.8.7 forbids any statement before it).
-         */
-        void emitMethodEntryExit(MethodTree method, BlockTree body, boolean isStatic) {
-            long bodyStart = positions.getStartPosition(unit, body);
-            long bodyEnd = positions.getEndPosition(unit, body);
-            if (bodyStart < 0 || bodyEnd < 0) return;
+    static boolean isReaders(Class<?> cls) {
+        return cls.getClassLoader() == loader;
+    }
 
-            int enterAt = (int) bodyStart + 1;
-            String name = method.getName().toString();
-            boolean isCtor = "<init>".equals(name);
-            if (isCtor && !body.getStatements().isEmpty()) {
-                StatementTree first = body.getStatements().get(0);
-                if (isSuperOrThisCall(first)) {
-                    long firstEnd = positions.getEndPosition(unit, first);
-                    if (firstEnd >= 0) enterAt = (int) firstEnd;
+    /** Lines holding a `}` and nothing that runs. The bytecode marks some; none of them is a step. */
+    static final Set<Integer> braces = new HashSet<>();
+
+    static Program compile(String source) throws Exception {
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        DiagnosticCollector<JavaFileObject> problems = new DiagnosticCollector<>();
+        Compiled compiled = new Compiled(compiler.getStandardFileManager(problems, Locale.ENGLISH, StandardCharsets.UTF_8));
+        // An empty class path: the reader's program sees the JDK and itself, never this harness.
+        JavacTask task = (JavacTask) compiler.getTask(null, compiled, problems,
+            List.of("-g", "-proc:none", "-classpath", ""), null, List.of(new Source(source)));
+        CompilationUnitTree unit = task.parse().iterator().next();
+        refuseErrors(problems);
+        List<Declaration> declarations = declarations(unit, Trees.instance(task).getSourcePositions());
+        task.analyze();
+        refuseErrors(problems);
+        task.generate();
+        refuseErrors(problems);
+        loader = new Loader(Weave.all(compiled.classes(), declarations));
+        Thread.currentThread().setContextClassLoader(loader);
+        Weave.classesWithNothingToRun().forEach(Statics::ready);
+        return new Program();
+    }
+
+    private static void refuseErrors(DiagnosticCollector<JavaFileObject> problems) throws Tracer.Refused {
+        for (Diagnostic<? extends JavaFileObject> problem : problems.getDiagnostics()) {
+            if (problem.getKind() != Diagnostic.Kind.ERROR) continue;
+            // One line, and `String` where the reader wrote `String` rather than its full name.
+            String message = problem.getMessage(Locale.ENGLISH).strip()
+                .replaceAll("\\s*\\n\\s*", ", ")
+                .replaceAll(" {2,}", " ")
+                .replaceAll("\\bjava(?:\\.[a-z]\\w*)+\\.(?=[A-Z])", "");
+            throw new Tracer.Refused("Compile error", message, (int) Math.max(problem.getLineNumber(), 0));
+        }
+    }
+
+    /** `Main` when it has a `main`, else the first class that does; the classic form wins. */
+    java.lang.reflect.Method entry() throws Exception {
+        List<Class<?>> classes = new ArrayList<>();
+        for (String name : Weave.owners) classes.add(Class.forName(name, false, loader));
+        classes.sort(Comparator.comparing(c -> !c.getName().equals("Main")));
+        for (boolean classic : new boolean[] {true, false}) {
+            for (Class<?> cls : classes) {
+                for (Class<?>[] parameters : new Class<?>[][] {{String[].class}, {}}) {
+                    try {
+                        java.lang.reflect.Method main = cls.getDeclaredMethod("main", parameters);
+                        if (classic && !(Modifier.isStatic(main.getModifiers()) && parameters.length == 1)) continue;
+                        main.setAccessible(true);
+                        return main;
+                    } catch (NoSuchMethodException absent) {
+                        // Try the next shape.
+                    }
                 }
             }
-            int finallyAt = (int) bodyEnd - 1;
-            if (finallyAt < enterAt) return;
+        }
+        throw new Tracer.Refused("Nothing to run", "add a `main` method that calls your code", 0);
+    }
 
-            long line = unit.getLineMap().getLineNumber(bodyStart);
-
-            StringBuilder enter = new StringBuilder();
-            enter.append("Tracer.enterFrame(\"").append(name).append("\",");
-            enter.append(isStatic ? "null" : "this");
-            enter.append(",new String[]{");
-            boolean first = true;
-            for (VariableTree pv : method.getParameters()) {
-                if (!first) enter.append(',');
-                first = false;
-                enter.append('"').append(pv.getName().toString()).append('"');
+    private static List<Declaration> declarations(CompilationUnitTree unit, SourcePositions positions) {
+        List<Declaration> found = new ArrayList<>();
+        Set<Integer> code = new HashSet<>();
+        LineMap lines = unit.getLineMap();
+        new TreeScanner<Void, Void>() {
+            @Override
+            public Void scan(Tree tree, Void unused) {
+                if (tree instanceof BlockTree) {
+                    braces.add((int) lines.getLineNumber(positions.getEndPosition(unit, tree) - 1));
+                } else if (tree instanceof StatementTree || tree instanceof ExpressionTree) {
+                    long at = positions.getStartPosition(unit, tree);
+                    if (at >= 0) code.add((int) lines.getLineNumber(at));
+                }
+                return super.scan(tree, unused);
             }
-            enter.append("},new Object[]{");
-            first = true;
-            for (VariableTree pv : method.getParameters()) {
-                if (!first) enter.append(',');
-                first = false;
-                enter.append(pv.getName().toString());
-            }
-            enter.append("},").append(line).append(");try{");
 
-            edits.add(new Edit(enterAt, TB_ENTER_FRAME, enter.toString()));
-            edits.add(new Edit(finallyAt, TB_FINALLY, "}finally{Tracer.exitFrame();}"));
+            @Override
+            public Void visitMethod(MethodTree method, Void unused) {
+                if (method.getBody() != null) {
+                    // The line that names it: an annotation above a method is not where it starts.
+                    Tree named = method.getReturnType();
+                    long at = named != null ? positions.getStartPosition(unit, named)
+                        : Math.max(positions.getEndPosition(unit, method.getModifiers()), positions.getStartPosition(unit, method));
+                    add(method.getName().toString(), method, at);
+                }
+                return super.visitMethod(method, unused);
+            }
+
+            @Override
+            public Void visitLambdaExpression(LambdaExpressionTree lambda, Void unused) {
+                add("lambda", lambda, positions.getStartPosition(unit, lambda));
+                return super.visitLambdaExpression(lambda, unused);
+            }
+
+            private void add(String name, Tree tree, long at) {
+                int from = (int) lines.getLineNumber(positions.getStartPosition(unit, tree));
+                int to = (int) lines.getLineNumber(positions.getEndPosition(unit, tree) - 1);
+                found.add(new Declaration(name, from, to, (int) lines.getLineNumber(at), to));
+            }
+        }.scan(unit, null);
+        braces.removeAll(code);
+        return found;
+    }
+
+    private static final class Source extends SimpleJavaFileObject {
+        private final String text;
+
+        Source(String text) {
+            super(URI.create("string:///Main.java"), Kind.SOURCE);
+            this.text = text;
         }
 
-        /** True iff `stmt` is an `ExpressionStatement` wrapping a `super(...)` or `this(...)` call. */
-        static boolean isSuperOrThisCall(StatementTree stmt) {
-            if (!(stmt instanceof ExpressionStatementTree)) return false;
-            ExpressionTree expr = ((ExpressionStatementTree) stmt).getExpression();
-            if (!(expr instanceof MethodInvocationTree)) return false;
-            ExpressionTree select = ((MethodInvocationTree) expr).getMethodSelect();
-            if (!(select instanceof IdentifierTree)) return false;
-            String n = ((IdentifierTree) select).getName().toString();
-            return "super".equals(n) || "this".equals(n);
+        @Override
+        public CharSequence getCharContent(boolean ignoreEncodingErrors) {
+            return text;
         }
 
-        /**
-         * Locate the start offset of a top-level type's name token in the source. Scans forward from
-         * the declaration's start position for whichever of `class` / `interface` / `enum` / `record`
-         * appears earliest, then for the next identifier matching `name`. Returns -1 if not found —
-         * malformed declarations or unsupported syntactic edge cases simply skip rename.
-         */
-        int findClassNamePosition(ClassTree node, String name) {
-            long declStart = positions.getStartPosition(unit, node);
-            if (declStart < 0) return -1;
-            int kw = -1;
-            int kwLen = 0;
-            for (String keyword : new String[]{"class", "interface", "enum", "record"}) {
-                int k = findKeyword(source, (int) declStart, keyword);
-                if (k >= 0 && (kw < 0 || k < kw)) {
-                    kw = k;
-                    kwLen = keyword.length();
+        /** A public class of any name may live here: the reader has one editor, not one file each. */
+        @Override
+        public boolean isNameCompatible(String simpleName, Kind kind) {
+            return true;
+        }
+    }
+
+    private static final class Compiled extends ForwardingJavaFileManager<StandardJavaFileManager> {
+        private final Map<String, ByteArrayOutputStream> outputs = new LinkedHashMap<>();
+
+        Compiled(StandardJavaFileManager standard) {
+            super(standard);
+        }
+
+        @Override
+        public JavaFileObject getJavaFileForOutput(Location location, String name, JavaFileObject.Kind kind, FileObject sibling) {
+            return new SimpleJavaFileObject(URI.create("mem:///" + name.replace('.', '/') + ".class"), kind) {
+                @Override
+                public OutputStream openOutputStream() {
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    outputs.put(name, bytes);
+                    return bytes;
+                }
+            };
+        }
+
+        Map<String, byte[]> classes() {
+            Map<String, byte[]> classes = new LinkedHashMap<>();
+            outputs.forEach((name, bytes) -> classes.put(name, bytes.toByteArray()));
+            return classes;
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE WEAVING
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** One method's code, copied through with hooks between its instructions. */
+final class Weave implements CodeTransform {
+    record Method(int owner, String name, int line, int close) {}
+
+    /** What the hooks refer to by number: methods, the variable names in scope at a hook, classes. */
+    static final List<Method> methods = new ArrayList<>();
+    static final List<String[]> sites = new ArrayList<>();
+    static final List<String> owners = new ArrayList<>();
+    private static final Set<Integer> initialisers = new HashSet<>();
+    private static final Map<String, String> parents = new HashMap<>();
+
+    private static final ClassDesc HOOK = ClassDesc.of("Main$SynHook");
+    private static final ClassDesc OBJECT = ConstantDescs.CD_Object;
+    private static final MethodTypeDesc AT_LINE = MethodTypeDesc.ofDescriptor("(II[Ljava/lang/Object;)V");
+    private static final MethodTypeDesc AT_EXIT = MethodTypeDesc.ofDescriptor("(Ljava/lang/Object;I[Ljava/lang/Object;)V");
+    private static final MethodTypeDesc AT_VOID_EXIT = MethodTypeDesc.ofDescriptor("(I[Ljava/lang/Object;)V");
+    private static final MethodTypeDesc AT_CLASS = MethodTypeDesc.ofDescriptor("(I)V");
+    private static final MethodTypeDesc AT_UNWIND = MethodTypeDesc.ofDescriptor("()V");
+
+    static boolean isWoven(String className) {
+        return owners.contains(className);
+    }
+
+    static Map<String, byte[]> all(Map<String, byte[]> classes, List<Program.Declaration> declarations) {
+        // Checking the rewritten code needs the reader's own type hierarchy, which no loader has yet.
+        ClassHierarchyResolver hierarchy = ClassHierarchyResolver
+            .ofResourceParsing((ClassDesc type) -> {
+                String descriptor = type.descriptorString();
+                byte[] bytes = classes.get(descriptor.substring(1, descriptor.length() - 1).replace('/', '.'));
+                return bytes == null ? null : new ByteArrayInputStream(bytes);
+            })
+            .orElse(ClassHierarchyResolver.defaultResolver());
+        ClassFile files = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(hierarchy));
+        Map<String, byte[]> woven = new HashMap<>();
+        classes.forEach((name, bytes) -> {
+            owners.add(name);
+            woven.put(name, one(files, files.parse(bytes), owners.size() - 1, declarations, bytes));
+        });
+        return woven;
+    }
+
+    private static byte[] one(ClassFile files, ClassModel model, int owner, List<Program.Declaration> declarations, byte[] original) {
+        model.superclass().ifPresent(parent -> parents.put(owners.get(owner), parent.asInternalName().replace('/', '.')));
+        try {
+            return files.transformClass(model, (builder, element) -> {
+                if (!(element instanceof MethodModel method) || method.code().isEmpty()) {
+                    builder.with(element);
+                    return;
+                }
+                CodeTransform transform = transformFor(method, owner, declarations);
+                if (transform == null) builder.with(element);
+                else builder.transformMethod(method, MethodTransform.transformingCode(transform));
+            });
+        } catch (IllegalArgumentException tooLarge) {
+            // A method the hooks would push past the JVM's 64 KB limit. It runs, unstepped.
+            return original;
+        }
+    }
+
+    private static CodeTransform transformFor(MethodModel method, int owner, List<Program.Declaration> declarations) {
+        String name = method.methodName().stringValue();
+        if (name.equals("<clinit>")) {
+            initialisers.add(owner);
+            return (code, element) -> {
+                if (element instanceof ReturnInstruction) code.loadConstant(owner).invokestatic(HOOK, "ready", AT_CLASS);
+                code.with(element);
+            };
+        }
+        boolean lambda = name.startsWith("lambda$");
+        // Compiler-made members — bridges, a record's accessors, a constructor nobody wrote — have no
+        // place in the source to point at.
+        Program.Declaration at = declarationOf(method, lambda ? "lambda" : name, declarations);
+        return at == null ? null : new Weave(method, owner, at);
+    }
+
+    /** The innermost declaration of that name holding one of the method's lines. */
+    private static Program.Declaration declarationOf(MethodModel method, String name, List<Program.Declaration> declarations) {
+        for (CodeElement element : method.code().orElseThrow()) {
+            if (!(element instanceof LineNumber at)) continue;
+            Optional<Program.Declaration> found = declarations.stream()
+                .filter(d -> d.name().equals(name) && d.from() <= at.line() && at.line() <= d.to())
+                .min(Comparator.comparingInt(d -> d.to() - d.from()));
+            if (found.isPresent()) return found.get();
+        }
+        return null;
+    }
+
+    /** Classes whose static fields can be read from the start: neither they nor a parent has any code to run. */
+    static List<Integer> classesWithNothingToRun() {
+        List<Integer> quiet = new ArrayList<>();
+        for (int owner = 0; owner < owners.size(); owner++) {
+            boolean runs = false;
+            for (String c = owners.get(owner); owners.contains(c); c = parents.getOrDefault(c, "")) {
+                runs |= initialisers.contains(owners.indexOf(c));
+            }
+            if (!runs) quiet.add(owner);
+        }
+        return quiet;
+    }
+
+    // ── one method ──
+
+    private final int index;
+    private final TypeKind returns;
+    private final ClassDesc returnType;
+    private final int close;
+    private final List<LocalVariable> variables = new ArrayList<>();
+    /** Loop tops that no line number marks, because their line was already the current one. */
+    private final Set<Label> loops = new HashSet<>();
+    /** The variables in scope here, by slot — which is the order the reader declared them in. */
+    private final TreeMap<Integer, LocalVariable> live = new TreeMap<>();
+    private final List<LocalVariable> parameters = new ArrayList<>();
+    /**
+     * `main`'s own parameter, by name. A run is given no arguments, so it is an empty array on every
+     * canvas — and, declared first, the one a search for "the array" would find.
+     */
+    private String unshown = null;
+    /** False inside a constructor until `super(…)` has run: before it, `this` may not be touched. */
+    private boolean ready;
+    private int unfinishedNews = 0;
+    private int line = -1;
+    private int pending = -1;
+    private boolean pendingLoop = false;
+    private Label start;
+
+    private Weave(MethodModel method, int owner, Program.Declaration at) {
+        methods.add(new Method(owner, at.name(), at.line(), at.close()));
+        index = methods.size() - 1;
+        returnType = method.methodTypeSymbol().returnType();
+        returns = TypeKind.from(returnType);
+        close = at.close();
+        ready = !method.methodName().equalsString("<init>");
+        survey(method.code().orElseThrow());
+        boolean entry = method.methodName().equalsString("main") && method.methodType().equalsString("([Ljava/lang/String;)V");
+        if (entry && !parameters.isEmpty()) unshown = parameters.getLast().name().stringValue();
+    }
+
+    /** What has to be known before the first instruction: the parameters, and where loops begin. */
+    private void survey(CodeModel code) {
+        Map<Label, Integer> labels = new HashMap<>();
+        List<CodeElement> elements = code.elementList();
+        Set<Label> marked = new HashSet<>();
+        boolean running = false;
+        List<Label> open = new ArrayList<>();
+        for (int i = 0; i < elements.size(); i++) {
+            switch (elements.get(i)) {
+                case LocalVariable variable -> variables.add(variable);
+                case LabelTarget target -> {
+                    labels.put(target.label(), i);
+                    open.add(target.label());
+                }
+                case LineNumber _ -> {
+                    marked.addAll(open);
+                    open.clear();
+                }
+                case Instruction instruction -> {
+                    if (!running) {
+                        running = true;
+                        for (LocalVariable variable : variables) {
+                            if (labels.containsKey(variable.startScope())) parameters.add(variable);
+                        }
+                        parameters.sort(Comparator.comparingInt(LocalVariable::slot));
+                    }
+                    open.clear();
+                    if (instruction instanceof BranchInstruction branch && labels.containsKey(branch.target())) loops.add(branch.target());
+                }
+                default -> { }
+            }
+        }
+        loops.removeAll(marked);
+    }
+
+    @Override
+    public void atStart(CodeBuilder code) {
+        if (ready) open(code);
+    }
+
+    private void open(CodeBuilder code) {
+        code.loadConstant(index);
+        values(code, parameters);
+        code.invokestatic(HOOK, "enter", AT_LINE);
+        start = code.newBoundLabel();
+    }
+
+    @Override
+    public void accept(CodeBuilder code, CodeElement element) {
+        switch (element) {
+            case LabelTarget target -> {
+                for (LocalVariable variable : variables) {
+                    if (variable.endScope().equals(target.label())) live.remove(variable.slot(), variable);
+                }
+                for (LocalVariable variable : variables) {
+                    if (variable.startScope().equals(target.label())) live.put(variable.slot(), variable);
+                }
+                if (loops.contains(target.label()) && pending < 0 && line > 0) {
+                    pending = line;
+                    pendingLoop = true;
+                }
+                code.with(element);
+            }
+            case LineNumber number -> {
+                line = number.line();
+                pending = Program.braces.contains(line) ? -1 : line;
+                pendingLoop = false;
+                code.with(element);
+            }
+            case ReturnInstruction _ when ready -> {
+                // The closing brace has a line of its own in the bytecode. It is not one that runs.
+                if (returns == TypeKind.VOID && pending == close) pending = -1;
+                stepHere(code);
+                if (returns == TypeKind.VOID) {
+                    values(code, live.values());
+                    code.invokestatic(HOOK, "exitVoid", AT_VOID_EXIT);
+                } else {
+                    if (returns.slotSize() == 2) code.dup2();
+                    else code.dup();
+                    box(code, returnType);
+                    values(code, live.values());
+                    code.invokestatic(HOOK, "exit", AT_EXIT);
+                }
+                code.with(element);
+            }
+            case Instruction instruction -> {
+                stepHere(code);
+                code.with(element);
+                if (!ready && isSuperCall(instruction)) {
+                    ready = true;
+                    open(code);
                 }
             }
-            if (kw < 0) return -1;
-            int idx = kw + kwLen;
-            while (idx < source.length() && Character.isWhitespace(source.charAt(idx))) idx++;
-            if (idx + name.length() > source.length()) return -1;
-            if (!source.startsWith(name, idx)) return -1;
-            return idx;
+            default -> code.with(element);
         }
+    }
 
-        static int findKeyword(String src, int from, String kw) {
-            int len = kw.length();
-            int i = Math.max(0, from);
-            while (i + len <= src.length()) {
-                if (src.startsWith(kw, i)) {
-                    boolean before = (i == 0) || !Character.isJavaIdentifierPart(src.charAt(i - 1));
-                    boolean after = (i + len >= src.length())
-                        || !Character.isJavaIdentifierPart(src.charAt(i + len));
-                    if (before && after) return i;
-                }
-                i++;
-            }
-            return -1;
-        }
+    /** `super(new Foo())` constructs a Foo first, so the call that counts is the unmatched one. */
+    private boolean isSuperCall(Instruction instruction) {
+        if (instruction instanceof NewObjectInstruction) unfinishedNews++;
+        if (!(instruction instanceof InvokeInstruction call) || !call.name().equalsString("<init>")) return false;
+        return unfinishedNews-- == 0;
+    }
 
-        @Override
-        public Void visitBlock(BlockTree node, Void p) {
-            scopes.push(new ArrayList<>());
-            for (StatementTree stmt : node.getStatements()) {
-                addSnapshotEdit(stmt);
-                scan(stmt, p);
-                if (stmt instanceof VariableTree) {
-                    VariableTree v = (VariableTree) stmt;
-                    if (v.getInitializer() != null) scopes.peek().add(v.getName().toString());
-                }
-            }
-            scopes.pop();
-            return null;
-        }
+    private void stepHere(CodeBuilder code) {
+        if (pending < 0 || !ready) return;
+        code.loadConstant(pending);
+        values(code, live.values());
+        code.invokestatic(HOOK, pendingLoop ? "loop" : "line", AT_LINE);
+        pending = -1;
+        pendingLoop = false;
+    }
 
-        /** Body of a compound construct (if/while/for/do): wrap with {} if unbraced; emit snapshot. */
-        void wrapAndSnap(StatementTree stmt, Void p) {
-            if (stmt == null) return;
-            if (stmt instanceof BlockTree) {
-                scan(stmt, p);
-                return;
-            }
-            long start = positions.getStartPosition(unit, stmt);
-            long end = positions.getEndPosition(unit, stmt);
-            if (start < 0 || end < 0) {
-                scan(stmt, p);
-                return;
-            }
-            edits.add(new Edit((int) start, TB_OPEN_BRACE, "{"));
-            edits.add(new Edit((int) end, TB_DEFAULT, "}"));
-            addSnapshotEdit(stmt);
-            scopes.push(new ArrayList<>());
-            scan(stmt, p);
-            if (stmt instanceof VariableTree) {
-                VariableTree v = (VariableTree) stmt;
-                if (v.getInitializer() != null) scopes.peek().add(v.getName().toString());
-            }
-            scopes.pop();
+    /** Pushes a site number and the values in scope there, boxed. */
+    private void values(CodeBuilder code, Collection<LocalVariable> scope) {
+        List<LocalVariable> shown = scope.stream()
+            .filter(v -> !v.name().stringValue().contains("$") && !v.name().equalsString(Objects.requireNonNullElse(unshown, "")))
+            .toList();
+        sites.add(shown.stream().map(v -> v.name().stringValue()).toArray(String[]::new));
+        code.loadConstant(sites.size() - 1).loadConstant(shown.size()).anewarray(OBJECT);
+        for (int i = 0; i < shown.size(); i++) {
+            LocalVariable variable = shown.get(i);
+            code.dup().loadConstant(i).loadLocal(TypeKind.from(variable.typeSymbol()), variable.slot());
+            box(code, variable.typeSymbol());
+            code.aastore();
         }
+    }
 
-        @Override
-        public Void visitIf(IfTree node, Void p) {
-            scan(node.getCondition(), p);
-            wrapAndSnap(node.getThenStatement(), p);
-            if (node.getElseStatement() != null) wrapAndSnap(node.getElseStatement(), p);
-            return null;
-        }
+    private static void box(CodeBuilder code, ClassDesc type) {
+        if (!type.isPrimitive()) return;
+        ClassDesc boxed = switch (type.descriptorString()) {
+            case "Z" -> ConstantDescs.CD_Boolean;
+            case "B" -> ConstantDescs.CD_Byte;
+            case "C" -> ConstantDescs.CD_Character;
+            case "S" -> ConstantDescs.CD_Short;
+            case "J" -> ConstantDescs.CD_Long;
+            case "F" -> ConstantDescs.CD_Float;
+            case "D" -> ConstantDescs.CD_Double;
+            default -> ConstantDescs.CD_Integer;
+        };
+        code.invokestatic(boxed, "valueOf", MethodTypeDesc.of(boxed, type));
+    }
 
-        @Override
-        public Void visitWhileLoop(WhileLoopTree node, Void p) {
-            scan(node.getCondition(), p);
-            wrapAndSnap(node.getStatement(), p);
-            afterLoopSnap(node);
-            return null;
-        }
-
-        @Override
-        public Void visitDoWhileLoop(DoWhileLoopTree node, Void p) {
-            wrapAndSnap(node.getStatement(), p);
-            scan(node.getCondition(), p);
-            afterLoopSnap(node);
-            return null;
-        }
-
-        @Override
-        public Void visitForLoop(ForLoopTree node, Void p) {
-            scopes.push(new ArrayList<>());
-            for (StatementTree init : node.getInitializer()) {
-                scan(init, p);
-                if (init instanceof VariableTree) {
-                    VariableTree v = (VariableTree) init;
-                    if (v.getInitializer() != null) scopes.peek().add(v.getName().toString());
-                }
-            }
-            scan(node.getCondition(), p);
-            for (ExpressionStatementTree upd : node.getUpdate()) scan(upd, p);
-            wrapAndSnap(node.getStatement(), p);
-            scopes.pop();
-            afterLoopSnap(node); // after pop → the for's own index vars are (correctly) out of scope
-            return null;
-        }
-
-        @Override
-        public Void visitEnhancedForLoop(EnhancedForLoopTree node, Void p) {
-            scopes.push(new ArrayList<>());
-            scan(node.getExpression(), p);
-            scopes.peek().add(node.getVariable().getName().toString());
-            wrapAndSnap(node.getStatement(), p);
-            scopes.pop();
-            afterLoopSnap(node); // after pop → the loop variable is (correctly) out of scope
-            return null;
-        }
-
-        @Override
-        public Void visitLabeledStatement(LabeledStatementTree node, Void p) {
-            scan(node.getStatement(), p);
-            return null;
-        }
-
-        void addSnapshotEdit(StatementTree stmt) {
-            if (currentFn == null) return;
-            if (stmt == null) return;
-            if (stmt instanceof BlockTree) return;
-            if (stmt.getKind() == Tree.Kind.EMPTY_STATEMENT) return;
-            long start = positions.getStartPosition(unit, stmt);
-            if (start < 0) return;
-            // A multi-declarator (`int a = 1, b = 2;`) parses as sibling VariableTrees sharing this one
-            // start offset; keep only the first snapshot (taken before any sibling is in scope) — a later
-            // sibling's snapshot would reference a name not yet declared at this splice point.
-            if (!snapshotOffsets.add((int) start)) return;
-            long line = unit.getLineMap().getLineNumber(start);
-            edits.add(new Edit((int) start, TB_SNAPSHOT, snapshotCall(line)));
-        }
-
-        /** `Tracer.snapshot(line, names, values);` over every in-scope local (shared by statement + loop-exit). */
-        String snapshotCall(long line) {
-            StringBuilder snap = new StringBuilder();
-            snap.append("Tracer.snapshot(").append(line).append(",new String[]{");
-            StringBuilder vals = new StringBuilder();
-            boolean first = true;
-            for (List<String> scope : scopes) {
-                for (String n : scope) {
-                    if (!first) { snap.append(','); vals.append(','); }
-                    first = false;
-                    snap.append('"').append(n).append('"');
-                    vals.append(n);
-                }
-            }
-            return snap.append("},new Object[]{").append(vals).append("});").toString();
-        }
-
-        /**
-         * A loop instruments only its body statements, so nothing captures the **exit** — the moment its
-         * condition goes false (e.g. two pointers meeting). Python's tracer records that as the while-line
-         * re-check; here we splice one snapshot right AFTER the loop, at the loop's line, over the enclosing
-         * scope (the loop's own variables are already popped, so correctly excluded — all remaining names are
-         * definitely-assigned, so this never breaks compilation). It captures the true final state, and also
-         * refreshes the frame's locals so the method's `"return"` event is consistent rather than stale. A
-         * duplicate terminal frame (return == this snapshot) collapses downstream via StepFlow coalesce.
-         */
-        void afterLoopSnap(Tree loopNode) {
-            if (currentFn == null) return;
-            long start = positions.getStartPosition(unit, loopNode);
-            long end = positions.getEndPosition(unit, loopNode);
-            if (start < 0 || end < 0) return;
-            edits.add(new Edit((int) end, TB_SNAPSHOT, snapshotCall(unit.getLineMap().getLineNumber(start))));
-        }
+    /** The whole body, last in the exception table so the reader's own handlers are tried first. */
+    @Override
+    public void atEnd(CodeBuilder code) {
+        if (start == null) return;
+        Label end = code.newBoundLabel();
+        Label handler = code.newBoundLabel();
+        code.invokestatic(HOOK, "unwind", AT_UNWIND).athrow();
+        code.exceptionCatchAll(start, end, handler);
     }
 }

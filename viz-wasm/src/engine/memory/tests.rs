@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::engine::trace::{HeapFrame, HeapTrace};
+use crate::engine::trace::{HeapScalar, HeapTrace};
 
 fn refv(id: &str) -> HeapValue {
     HeapValue::Ref(id.to_owned())
@@ -19,13 +19,14 @@ fn frame(fn_name: &str, locals: &[(&str, HeapValue)]) -> HeapFrame {
     HeapFrame {
         fn_name: fn_name.to_owned(),
         locals: locals.iter().map(|(n, v)| ((*n).to_owned(), v.clone())).collect(),
-        comprehension: Vec::new(),
+        ..HeapFrame::default()
     }
 }
 
 fn list(items: &[HeapValue]) -> HeapObject {
     HeapObject::Arr {
         kind: ArrKind::Lst,
+        cls: String::new(),
         items: items.to_vec(),
     }
 }
@@ -40,11 +41,15 @@ fn heap(entries: &[(&str, HeapObject)]) -> BTreeMap<String, HeapObject> {
 fn step(frames: Vec<HeapFrame>, objects: &[(&str, HeapObject)]) -> HeapStep {
     HeapStep {
         line: 1,
-        event: TraceEvent::Line,
         frames,
         heap: heap(objects),
-        out: 0,
+        ..HeapStep::default()
     }
+}
+
+/// Python's words, which is what every fixture here is written in unless it says otherwise.
+fn project(step: &HeapStep, previous: Option<&HeapStep>) -> MemoryStep {
+    super::project(step, previous, Lang::Python)
 }
 
 // ── frames ───────────────────────────────────────────────────────────────────
@@ -315,7 +320,7 @@ fn project_all_hands_each_step_its_own_predecessor() {
         ],
         ..HeapTrace::default()
     };
-    let all = project_all(&trace.steps);
+    let all = project_all(&trace.steps, Lang::Python);
     assert_eq!(all.len(), 2);
     assert!(
         !all[0].frames[0].slots[0].changed,
@@ -580,4 +585,131 @@ fn only_the_outermost_frame_returning_ends_the_run() {
         "a call returning is not the end of the program"
     );
     assert!(!project(&at(TraceEvent::Line, vec![frame("<module>", &[])]), None).ends_run);
+}
+
+// ── a Java run, and what Python's data had no example of ─────────────────────
+
+fn java(s: &HeapStep) -> MemoryStep {
+    super::project(s, None, Lang::Java)
+}
+
+fn arr(kind: ArrKind, cls: &str, items: &[HeapValue]) -> HeapObject {
+    HeapObject::Arr {
+        kind,
+        cls: cls.to_owned(),
+        items: items.to_vec(),
+    }
+}
+
+#[test]
+fn a_java_run_reads_in_javas_own_words() {
+    let s = step(
+        vec![frame(
+            "main",
+            &[
+                ("arr", refv("o1")),
+                ("names", refv("o2")),
+                ("ages", refv("o3")),
+                ("head", HeapValue::Scalar(HeapScalar::Null)),
+                ("done", HeapValue::Scalar(HeapScalar::B(false))),
+                ("letter", HeapValue::Scalar(HeapScalar::C('a'))),
+                ("light", HeapValue::Scalar(HeapScalar::W("GREEN".to_owned()))),
+            ],
+        )],
+        &[
+            ("o1", arr(ArrKind::JArr, "int[2]", &[int(5), int(2)])),
+            ("o2", arr(ArrKind::Lst, "ArrayList", &[])),
+            (
+                "o3",
+                HeapObject::Dict {
+                    cls: "HashMap".to_owned(),
+                    entries: Vec::new(),
+                },
+            ),
+        ],
+    );
+    let m = java(&s);
+    let titles: Vec<&str> = m.objects.iter().map(|o| o.title.as_str()).collect();
+    assert_eq!(titles, ["int[2]", "empty ArrayList", "empty HashMap"]);
+    let values: Vec<&str> = m.frames[0].slots[3..].iter().map(|s| s.value.as_str()).collect();
+    assert_eq!(values, ["null", "false", "'a'", "GREEN"]);
+}
+
+#[test]
+fn a_java_array_of_none_says_so_in_its_own_type() {
+    let s = step(
+        vec![frame("main", &[("arr", refv("o1"))])],
+        &[("o1", arr(ArrKind::JArr, "int[0]", &[]))],
+    );
+    assert_eq!(java(&s).objects[0].title, "int[0]");
+}
+
+#[test]
+fn a_constructor_is_titled_by_what_it_constructs() {
+    let s = step(
+        vec![frame("<init>", &[("this", refv("o1"))]), frame("main", &[])],
+        &[("o1", node(1, None))],
+    );
+    let m = java(&s);
+    let titles: Vec<&str> = m.frames.iter().map(|f| f.title.as_str()).collect();
+    assert_eq!(titles, ["main()", "new Node()"]);
+}
+
+#[test]
+fn static_fields_stand_above_every_call_and_belong_to_none() {
+    let with = |count: i64| HeapStep {
+        statics: vec![
+            ("Main.count".to_owned(), int(count)),
+            ("Main.memo".to_owned(), refv("o1")),
+        ],
+        ..step(
+            vec![frame("main", &[])],
+            &[("o1", arr(ArrKind::JArr, "int[1]", &[int(0)]))],
+        )
+    };
+    let m = super::project(&with(2), Some(&with(1)), Lang::Java);
+    let statics = &m.frames[0];
+    assert_eq!(
+        (statics.title.as_str(), statics.is_static),
+        ("Static fields", true)
+    );
+    assert_eq!(names(statics), ["Main.count", "Main.memo"]);
+    assert!(statics.slots[0].changed, "1 became 2");
+    assert!(m.frames[1].is_active, "main is what is running");
+    assert_eq!(m.objects.len(), 1, "a static keeps what it holds on the canvas");
+    assert!(
+        !m.arrows[0].dim,
+        "a static is no caller, waiting for a call to come back"
+    );
+}
+
+#[test]
+fn a_set_is_a_strip_with_no_room_for_indices_it_does_not_have() {
+    let items = [int(5), int(7)];
+    let s = step(
+        vec![frame("<module>", &[("seen", refv("o1")), ("xs", refv("o2"))])],
+        &[("o1", arr(ArrKind::Set, "set", &items)), ("o2", list(&items))],
+    );
+    let m = project(&s, None);
+    assert_eq!(
+        (m.objects[0].kind, m.objects[0].title.as_str()),
+        (ObjKind::Set, "set")
+    );
+    assert!(m.objects[0].cell_w.is_some(), "its items still sit side by side");
+    assert!(m.objects[0].rect.h < m.objects[1].rect.h);
+}
+
+#[test]
+fn an_index_sits_clear_of_the_cell_above_it_and_inside_the_box() {
+    let s = step(
+        vec![frame("<module>", &[("xs", refv("o1"))])],
+        &[("o1", list(&[int(5)]))],
+    );
+    let strip = &project(&s, None).objects[0].rect;
+    let digits = 8.0; // the height of a digit at the 10px the sheet sets
+    assert!(INDEX_BASELINE - digits >= ROW_H, "a digit's top clears the cell");
+    assert!(
+        HEAD_H + INDEX_BASELINE + 4.0 <= strip.h,
+        "and its foot clears the border"
+    );
 }

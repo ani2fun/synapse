@@ -16,6 +16,10 @@
  * and which is about to, and the page paints them onto the workbench's Monaco. Neither side could
  * do that alone — the crate does not own the editor, and the page does not know what a step is.
  *
+ * ONE OUTPUT AT A TIME. A Run shows everything the program printed; a trace shows what it had
+ * printed by the step on screen. Both at once is the answer beside the question, so whichever the
+ * reader did last is the one in view (`reading`): starting a Run, or moving through a trace.
+ *
  * The workbench is mounted IMPERATIVELY into its slot, as `islands/problem` does: its `root` is
  * the event surface, and Preact renders an empty node for it to fill so the two never fight over
  * one element. The canvas and console hosts are the same trick for the wasm.
@@ -46,7 +50,7 @@ import { CODE_CHANGED, VIZ_READY } from "../workbench/contracts";
 import type { CodeSnapshot } from "../workbench/contracts";
 import { Workbench } from "../workbench/Workbench";
 import { composeHint, paramsFromUrl, splitHint } from "./params";
-import { LANGUAGES, STARTER_HINT, STARTERS } from "./starters";
+import { LANGUAGES, READS_A_LINE, STARTER_HINT, STARTERS } from "./starters";
 
 /** The draft is a convenience, not a document; it can lag the keystroke it belongs to. */
 const DRAFT_DEBOUNCE_MS = 800;
@@ -108,6 +112,10 @@ export function VizLab() {
     source: STARTERS[LANGUAGES[0]] ?? "",
     language: LANGUAGES[0],
   });
+  /** The language on screen, for the words that depend on it. The buffer itself stays a ref. */
+  const [language, setLanguage] = useState<string>(live.current.language);
+  /** Which output the right pane shows — see the file header. */
+  const [reading, setReading] = useState<"run" | "trace">("run");
   /** Read at Trace time, so the button's one handler always sees the current box. */
   const stdinRef = useRef(stdin);
   stdinRef.current = stdin;
@@ -162,6 +170,7 @@ export function VizLab() {
     const onCode = (event: Event) => {
       const snapshot = (event as CustomEvent<CodeSnapshot>).detail;
       live.current = snapshot;
+      setLanguage(snapshot.language);
       // Saved from HERE, the buffer's own writer: the buffer is a ref, so typing never renders
       // this page, and a render-driven save would wait for some unrelated state to change. The
       // snapshot carries its language, so a language switch saves under the right key.
@@ -178,6 +187,7 @@ export function VizLab() {
       if (was != null && (was.source !== snapshot.source || was.language !== snapshot.language)) {
         traced.current = null;
         window.__synapseVizPanel?.clear();
+        setReading("run");
       }
     };
     wrap.addEventListener(CODE_CHANGED, onCode);
@@ -196,6 +206,7 @@ export function VizLab() {
           paintCursor();
         },
         onNeedsInput: setAsking,
+        onRunStart: () => setReading("run"),
         onRunner: (run) => {
           runner.current = run;
         },
@@ -225,6 +236,8 @@ export function VizLab() {
       panel.onCursor((executed, next) => {
         cursor.current = [executed, next];
         paintCursor();
+        // Pointing at a line means a trace is on screen and has just landed or been stepped.
+        if (executed != null || next != null) setReading("trace");
       });
       setStructures(panel.structures());
     };
@@ -260,6 +273,8 @@ export function VizLab() {
     const hint = composeHint(structure, root);
     log.info(`viz lab: trace ${live.current.language} as ${hint}`);
     traced.current = { ...live.current };
+    // A Run's question is not this trace's: the trace asks its own as the reader reaches it.
+    setAsking(null);
     panel.trace({
       language: live.current.language,
       source: live.current.source,
@@ -425,7 +440,7 @@ export function VizLab() {
           <div class="vlab__canvas" ref={canvasHost} data-vizlab-canvas></div>
         </section>
         <LabSplit label="Resize the canvas" onPointerDown={startDrag} />
-        <section class="lab-pane lab-pane--r">
+        <section class="lab-pane lab-pane--r" data-reading={reading}>
           {/* Three empty nodes, three owners. Preact renders each once and never looks inside:
               the workbench renders itself into the first, Leptos into the second, and only the
               stdin box below is the page's own. */}
@@ -435,7 +450,7 @@ export function VizLab() {
             <label class="vlab__stdin-label" for="vlab-stdin">
               stdin
             </label>
-            {/* The program's input, one line per `input()`. The sandbox is one-shot, so neither
+            {/* The program's input, one line per read. The sandbox is one-shot, so neither
                 button can type into a RUNNING program; both ask instead. A Run that reaches the
                 end of this box stops on the question, this area becomes the prompt, and the
                 answer is added here as the next line before the program runs again from the top.
@@ -476,9 +491,9 @@ export function VizLab() {
               onInput={(event) => setStdin((event.target as HTMLTextAreaElement).value)}
             ></textarea>
             <p class="vlab__stdin-note">
-              One line per <code>input()</code>, read in order. When the program wants more than
-              the box holds, Run stops and asks — your answer is added here as the next line.
-              Trace asks as you step.
+              One line per <code>{READS_A_LINE[language] ?? "input()"}</code>, read in order. When
+              the program wants more than the box holds, Run stops and asks — your answer is added
+              here as the next line. Trace asks as you step.
             </p>
           </div>
         </section>

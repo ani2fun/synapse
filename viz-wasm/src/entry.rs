@@ -221,6 +221,9 @@ pub fn viz_panel_trace(language: &str, source: &str, viz_hint: &str, stdin: &str
         stdin: stdin.to_owned(),
     };
     crate::log::info(&format!("viz: panel trace ({language}, {token})"));
+    // A run the reader started is not the continuation of an answered prompt, even one whose own
+    // run failed before it could be landed on.
+    store.resume_at.set(None);
     store.show(session::obtain(key));
     true
 }
@@ -264,13 +267,13 @@ pub fn viz_panel_export_d2(mode: &str) -> Option<String> {
     let store = PANEL.with_borrow(|p| *p)?;
     let session = store.current.get_untracked()?;
     let cases = store.ready_cases()?;
-    let graph = cases
-        .cases
-        .get(store.case_idx.get_untracked().min(cases.cases.len() - 1))?;
+    // The figure for where the reader IS, whichever lens they are looking through.
+    let place = store.structure_place(&cases);
+    let graph = cases.cases.get(place.case)?;
     let structure = session.key.structure;
     let source = match mode {
         "walkthrough" => d2::walkthrough_source(graph, structure),
-        _ => d2::step_source(graph, structure, store.step.get_untracked().index),
+        _ => d2::step_source(graph, structure, place.index),
     };
     crate::log::info(&format!("viz: exported {} as d2 ({mode})", structure.token()));
     Some(source)

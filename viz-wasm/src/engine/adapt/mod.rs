@@ -22,7 +22,7 @@ pub mod vocab;
 pub use error::VizError;
 
 use crate::engine::graph::{VizCases, VizGraph};
-use crate::engine::trace::HeapTrace;
+use crate::engine::trace::{HeapTrace, Lang};
 
 /// Adapt a raw heap trace to the render contract. `layout_hint` is the authored `viz=`
 /// structure token (or a legacy layout-kind name); `root_hint` names the root variable;
@@ -50,7 +50,14 @@ pub fn adapt(
     let segments = segmentation::segment(&cleaned, root_hint, viz_case);
     let results: Vec<Result<VizGraph, VizError>> = segments
         .into_iter()
-        .map(|seg| adapt_segment(seg, source, layout_hint, root_hint, cleaned.truncated, title))
+        .map(|seg| {
+            let hints = Hints {
+                root: root_hint,
+                layout: layout_hint,
+                lang: cleaned.lang,
+            };
+            adapt_segment(seg, source, hints, cleaned.truncated, title)
+        })
         .collect();
     let graphs: Vec<VizGraph> = results.iter().filter_map(|r| r.as_ref().ok().cloned()).collect();
     if graphs.is_empty() {
@@ -63,28 +70,35 @@ pub fn adapt(
     }
 }
 
+/// What the author and the trace say about a run, whichever case of it is being drawn.
+#[derive(Clone, Copy)]
+struct Hints<'a> {
+    root: Option<&'a str>,
+    layout: &'a str,
+    lang: Lang,
+}
+
 // ── one segment (one test case) → one VizGraph ──
 fn adapt_segment(
     seg: segmentation::TraceSegment,
     source: &str,
-    layout_hint: &str,
-    root_hint: Option<&str>,
+    hints: Hints<'_>,
     truncated: bool,
     title: &str,
 ) -> Result<VizGraph, VizError> {
-    let rooted = rooting::resolve(seg.steps, root_hint, layout_hint);
+    let rooted = rooting::resolve(seg.steps, hints.root, hints.layout);
     if rooted.root_id.is_none() {
         // Two different failures wearing one message would send the reader to the wrong fix: one
         // is "you named nothing", the other is "you named something that is not there".
-        return Err(match root_hint.map(str::trim).filter(|h| !h.is_empty()) {
+        return Err(match hints.root.map(str::trim).filter(|h| !h.is_empty()) {
             Some(name) => VizError::RootNotFound(name.to_owned()),
             None => VizError::NoRoot,
         });
     }
-    let projected = projection::project(&rooted, root_hint, layout_hint);
+    let projected = projection::project(&rooted, hints.root, hints.layout, hints.lang);
     let flowed = flow::trim_and_fill(projected);
     let diffed = diff::diff(&flowed)?;
-    let graph = narration::finish(&diffed, source, layout_hint, title, truncated);
+    let graph = narration::finish(&diffed, source, hints.layout, title, truncated);
     if graph.steps.iter().all(|s| s.nodes.is_empty()) {
         Err(VizError::RootNeverHeldStructure)
     } else {

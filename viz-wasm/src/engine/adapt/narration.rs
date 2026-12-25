@@ -50,6 +50,7 @@ pub fn finish(
                     link: None,
                 },
                 line: ds.line,
+                trace_step: ds.trace_step,
                 frames: ds.frames.clone(),
                 card_cursor: Vec::new(),
                 unchanged: ds.unchanged,

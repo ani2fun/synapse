@@ -37,3 +37,9 @@ print(arr)
 
 /** The order the language tabs appear in, and the default. */
 export const LANGUAGES = ["python", "java"] as const;
+
+/** What reading one line of the STDIN box is called, for the note under it. */
+export const READS_A_LINE: Record<string, string> = {
+  python: "input()",
+  java: "nextLine()",
+};

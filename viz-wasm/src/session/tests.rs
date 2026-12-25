@@ -111,6 +111,17 @@ fn a_run_that_crashed_part_way_is_still_shown_and_still_carries_the_reason() {
 // ── the cache's bound ──
 
 #[test]
+fn a_run_stopped_at_its_limit_is_shown_and_says_so() {
+    let stdout = traced(
+        r#"{"lang":"java","steps":[{"line":1,"event":"line","frames":[],"heap":{}}],"truncated":true}"#,
+    );
+    match outcome(&key(), &stdout, "", "") {
+        TraceState::Ready(run) => assert!(run.truncated),
+        other => panic!("expected the run, got {}", matches!(other, TraceState::Failed(_))),
+    }
+}
+
+#[test]
 fn the_cache_lets_go_of_the_oldest_run_past_its_cap() {
     let mut recent = Recent::new(2);
     assert!(recent.insert("a", 1).is_empty());

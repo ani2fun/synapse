@@ -174,6 +174,9 @@ pub struct VizStep {
     pub removed: Vec<NodeId>,
     pub annotation: Annotation,
     pub line: i32,
+    /// The trace step this was made from — what places it in the other lens (`engine::position`).
+    /// 0 for an authored widget, which was never traced.
+    pub trace_step: usize,
     pub frames: Vec<VizFrame>,
     pub card_cursor: Vec<VizCursor>,
     /// Diff mode: only the source line advanced.

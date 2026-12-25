@@ -55,13 +55,28 @@ pub fn error_summary(error: &RunError) -> impl IntoView + use<> {
     }
 }
 
+/// That the trace stops before the program did. Without it the last step reads as the end, and a
+/// loop that never finishes looks like one that did.
+pub fn cut_short(steps: usize) -> AnyView {
+    view! {
+        <p class="viz-cut">
+            {format!("The trace stops after {steps} steps, at its limit. The program was still running.")}
+        </p>
+    }
+    .into_any()
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // THE CASE STRIP
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// One chip per detected case. Renders nothing for a single-case trace — a strip of one is a
-/// label pretending to be a choice.
-pub fn case_strip(cases: &VizCases, case_idx: RwSignal<usize>) -> AnyView {
+/// One chip per detected case, each starting its case from the top: a different case is a
+/// different animation. Renders nothing for a single-case trace — a strip of one is a label
+/// pretending to be a choice.
+///
+/// The restart belongs to the CLICK rather than to `case_idx` changing, because a host may also
+/// move between cases to a step it has chosen.
+pub fn case_strip(cases: &VizCases, case_idx: RwSignal<usize>, step_state: RwSignal<State>) -> AnyView {
     let count = cases.cases.len();
     if count < 2 {
         return ().into_any();
@@ -73,7 +88,13 @@ pub fn case_strip(cases: &VizCases, case_idx: RwSignal<usize>) -> AnyView {
                 <button
                     class="viz-case"
                     class:viz-case--active=move || case_idx.get() == i
-                    on:click=move |_| case_idx.set(i)
+                    on:click=move |_| {
+                        if case_idx.get_untracked() != i {
+                            // The count is the new case's own, set when its graph is drawn.
+                            step_state.set(State::initial(1));
+                            case_idx.set(i);
+                        }
+                    }
                 >
                     {label}
                 </button>
@@ -158,8 +179,11 @@ pub fn diff_stops(
 
 /// Space plays, ←/→ step, `f` resets zoom, `d` toggles diff, `r` re-traces. Typing surfaces are
 /// ignored — a reader editing code must not have the space bar swallowed by the player.
+///
+/// `playback` is ASKED at each key press rather than fixed once: a host with two canvases has two
+/// playbacks, and the keys belong to whichever is on screen.
 pub fn wire_keys(
-    step_state: RwSignal<State>,
+    playback: impl Fn() -> RwSignal<State> + 'static,
     zoom: RwSignal<f64>,
     diff_mode: RwSignal<bool>,
     on_retrace: impl Fn() + 'static,
@@ -178,10 +202,10 @@ pub fn wire_keys(
         match event.key().as_str() {
             " " => {
                 event.prevent_default();
-                step_state.update(|s| *s = s.toggle_play());
+                playback().update(|s| *s = s.toggle_play());
             }
-            "ArrowRight" => step_state.update(|s| *s = s.next()),
-            "ArrowLeft" => step_state.update(|s| *s = s.previous()),
+            "ArrowRight" => playback().update(|s| *s = s.next()),
+            "ArrowLeft" => playback().update(|s| *s = s.previous()),
             "f" | "F" => zoom.set(1.0),
             "d" | "D" => diff_mode.update(|d| *d = !*d),
             "r" | "R" => on_retrace(),

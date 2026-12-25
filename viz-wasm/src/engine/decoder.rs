@@ -5,7 +5,8 @@
 //! The JSON walk preserves object order (locals + fields ride insertion order on the wire).
 
 use crate::engine::trace::{
-    ArrKind, HeapFrame, HeapObject, HeapScalar, HeapStep, HeapTrace, HeapValue, RunError, Served, TraceEvent,
+    ArrKind, HeapFrame, HeapObject, HeapScalar, HeapStep, HeapTrace, HeapValue, Lang, RunError, Served,
+    TraceEvent,
 };
 
 pub const HEAP_BEGIN: &str = "__SYNAPSE_HEAP_BEGIN__";
@@ -51,6 +52,10 @@ pub fn decode(stdout: &str) -> Result<Decoded, TraceError> {
 
 fn decode_trace(v: &serde_json::Value) -> HeapTrace {
     HeapTrace {
+        lang: match v.get("lang").and_then(|l| l.as_str()) {
+            Some("java") => Lang::Java,
+            _ => Lang::Python,
+        },
         steps: v
             .get("steps")
             .and_then(|s| s.as_array())
@@ -60,8 +65,8 @@ fn decode_trace(v: &serde_json::Value) -> HeapTrace {
             .get("truncated")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
-        // Absent for a Java run, which has no `input()` to wrap — an empty log and a program
-        // that is not waiting, which is exactly what a run with no interactive input looks like.
+        // Absent reads as an empty log and a program that is not waiting, which is exactly what a
+        // run that asked for no input looks like.
         inputs: v
             .get("inputs")
             .and_then(|i| i.as_array())
@@ -143,6 +148,8 @@ fn decode_step(v: &serde_json::Value) -> HeapStep {
         frames,
         heap,
         out: usize::try_from(v.get("out").and_then(serde_json::Value::as_u64).unwrap_or(0)).unwrap_or(0),
+        statics: named_values(v.get("statics")),
+        at: 0,
     }
 }
 
@@ -162,27 +169,42 @@ fn decode_value(v: &serde_json::Value) -> HeapValue {
         ),
         serde_json::Value::Bool(b) => HeapValue::Scalar(HeapScalar::B(*b)),
         serde_json::Value::String(s) => HeapValue::Scalar(HeapScalar::S(s.clone())),
-        serde_json::Value::Object(o) => o
-            .get("ref")
-            .and_then(|r| r.as_str())
-            .map_or(HeapValue::Scalar(HeapScalar::Null), |id| {
-                HeapValue::Ref(id.to_owned())
-            }),
+        serde_json::Value::Object(o) => decode_tagged(o),
         _ => HeapValue::Scalar(HeapScalar::Null),
     }
 }
 
+/// The values JSON has no spelling for, each an object of one key: a reference, a Java `char`, a
+/// bare word. A tag this client does not know reads as null rather than as text the program
+/// never held.
+fn decode_tagged(o: &serde_json::Map<String, serde_json::Value>) -> HeapValue {
+    let tagged = |tag: &str| o.get(tag).and_then(|v| v.as_str());
+    if let Some(id) = tagged("ref") {
+        return HeapValue::Ref(id.to_owned());
+    }
+    let letter = tagged("ch").and_then(|c| c.chars().next()).map(HeapScalar::C);
+    let word = || tagged("word").map(|w| HeapScalar::W(w.to_owned()));
+    HeapValue::Scalar(letter.or_else(word).unwrap_or(HeapScalar::Null))
+}
+
 fn decode_object(v: &serde_json::Value) -> HeapObject {
     let kind = v.get("type").and_then(|s| s.as_str()).unwrap_or("object");
+    let cls = v
+        .get("cls")
+        .and_then(|s| s.as_str())
+        .unwrap_or_default()
+        .to_owned();
     match kind {
-        // Python list/tuple and Java native arrays unify here — the tag differs, the shape
+        // Every ordered or unordered run of items unifies here — the tag differs, the shape
         // doesn't.
-        "list" | "tuple" | "array" => HeapObject::Arr {
+        "list" | "tuple" | "array" | "set" => HeapObject::Arr {
             kind: match kind {
                 "tuple" => ArrKind::Tup,
                 "array" => ArrKind::JArr,
+                "set" => ArrKind::Set,
                 _ => ArrKind::Lst,
             },
+            cls,
             items: v
                 .get("items")
                 .and_then(|i| i.as_array())
@@ -190,6 +212,7 @@ fn decode_object(v: &serde_json::Value) -> HeapObject {
                 .unwrap_or_default(),
         },
         "dict" => HeapObject::Dict {
+            cls,
             entries: v
                 .get("entries")
                 .and_then(|e| e.as_array())
@@ -220,16 +243,8 @@ fn decode_object(v: &serde_json::Value) -> HeapObject {
             members: named_values(v.get("members")),
         },
         _ => HeapObject::Instance {
-            cls: v
-                .get("cls")
-                .and_then(|s| s.as_str())
-                .unwrap_or_default()
-                .to_owned(),
-            fields: v
-                .get("fields")
-                .and_then(|f| f.as_object())
-                .map(|o| o.iter().map(|(n, val)| (n.clone(), decode_value(val))).collect())
-                .unwrap_or_default(),
+            cls,
+            fields: named_values(v.get("fields")),
         },
     }
 }

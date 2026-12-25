@@ -86,6 +86,9 @@ export interface WorkbenchProps {
    *  answer — the viz lab's STDIN — takes it from there, and the output then reads "waiting for
    *  input" rather than as a failure. */
   onNeedsInput?: (prompt: string | null) => void;
+  /** Told as a Run starts — not when one is refused for want of a sign-in. The viz lab shows one
+   *  output at a time, and this is when it becomes the Run's. */
+  onRunStart?: () => void;
   /** Handed a function that starts a Run exactly as the button does — how an answer typed
    *  outside the workbench runs the program on. */
   onRunner?: (run: () => void) => void;
@@ -106,6 +109,7 @@ export function Workbench({
   stdin: stdinProp,
   onEditor,
   onNeedsInput,
+  onRunStart,
   onRunner,
   persistTests = false,
 }: WorkbenchProps) {
@@ -161,6 +165,7 @@ export function Workbench({
     wantsEditor.current = true;
     if (tests) tests.ranCase.set(tests.activeCase.get());
     activeStore.launch(variant.language, stdin(), variant.harness, spec != null);
+    onRunStart?.();
   };
   // The verdict recorder (the Rust Effect): a store subscription that reacts to a NEW runId
   // reaching done, judges against ranCase, and badges the chip.

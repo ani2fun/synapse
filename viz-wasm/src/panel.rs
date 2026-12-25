@@ -13,7 +13,9 @@
 //!
 //! Each lens keeps its OWN step index. They are not the same steps: the structure lens counts
 //! adapted, coalesced, per-case steps and the memory lens counts raw trace steps, so sharing an
-//! index would put one of them at step 40 of 16.
+//! index would put one of them at step 40 of 16. `engine::position` says which is which, so
+//! turning to the other lens turns to the same MOMENT, and the output and inputs beside the code
+//! are the ones that moment had reached.
 //!
 //! INPUT is the other thing this host has that the modal does not. The sandbox runs a program
 //! once with stdin fixed up front, so nobody can type into a running program — but the harness
@@ -23,12 +25,14 @@
 //! indistinguishable from having continued.
 
 use crate::engine::graph::VizCases;
+use crate::engine::memory::MemoryStep;
 use crate::engine::playback::State;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use std::cell::RefCell;
 
+use crate::engine::position::{self, Place};
 use crate::host::WidgetHost;
 use crate::player;
 use crate::render::memory as memory_render;
@@ -91,8 +95,9 @@ pub struct VizPanelStore {
     pub zoom: RwSignal<f64>,
     pub diff: RwSignal<bool>,
     pub lens: RwSignal<Lens>,
-    /// The step to land on once the next run is ready — how answering a prompt reads as
-    /// continuing rather than as starting again.
+    /// The TRACE step to land on once the next run is ready — how answering a prompt reads as
+    /// continuing rather than as starting again. A trace step because either lens may be on
+    /// screen, and each finds its own step from it.
     pub resume_at: RwSignal<Option<usize>>,
 }
 
@@ -113,8 +118,7 @@ impl VizPanelStore {
 
     /// Show a trace. Playback resets — a new run is a new animation, and keeping the old step
     /// index would open the panel part-way through a story the reader has not been told. The
-    /// exception is a RESUME, which is the same story continuing and says where to land; it
-    /// leaves BOTH lenses alone, because either of them can be the one the reader answered from.
+    /// exception is a RESUME, which is the same story continuing and says where to land.
     pub fn show(self, session: Session) {
         self.case_idx.set(0);
         if self.resume_at.get_untracked().is_none() {
@@ -147,6 +151,9 @@ impl VizPanelStore {
     /// final step because it wanted a value, so asking earlier would ask for something the
     /// program has not reached, and stepping forward is what brings the reader to the question.
     ///
+    /// The last step of the last CASE, for the structure lens: a program asks once, at the end of
+    /// the whole story, however many cases it was split into.
+    ///
     /// A lens that drew NOTHING has no position at all, and its idle 1-of-1 is a placeholder
     /// rather than a place — treating it as "the last step" put the prompt on a lens the run
     /// never walked, asking the reader to answer a question they were never shown reaching.
@@ -155,7 +162,109 @@ impl VizPanelStore {
         if !self.lens_draws() {
             return false;
         }
-        self.active_step().get().at_end()
+        match self.lens.get() {
+            Lens::Memory => self.mem_step.get().at_end(),
+            Lens::Structure => {
+                let place = self.on_structure();
+                self.with_run(|run| {
+                    run.cases
+                        .as_ref()
+                        .is_ok_and(|cases| position::is_last(cases, place))
+                })
+                .unwrap_or(false)
+            }
+        }
+    }
+
+    /// Where the structure lens's own playback stands.
+    fn on_structure(self) -> Place {
+        Place {
+            case: self.case_idx.get(),
+            index: self.step.get().index,
+        }
+    }
+
+    /// Read the finished run on screen without copying it — it holds every laid-out step.
+    fn with_run<T>(self, read: impl FnOnce(&Run) -> T) -> Option<T> {
+        let session = self.current.get_untracked()?;
+        session.state.with_untracked(|state| match state {
+            TraceState::Ready(run) => Some(read(run)),
+            TraceState::Tracing | TraceState::Failed(_) => None,
+        })
+    }
+
+    /// How far the program has got at the step on screen, as a TRACE step, whichever lens shows
+    /// it. What it had printed and what it had read by now are both counted in these.
+    #[must_use]
+    pub fn reached(self) -> usize {
+        match self.lens.get() {
+            Lens::Memory => self.mem_step.get().index,
+            Lens::Structure => {
+                let place = self.on_structure();
+                self.with_run(|run| {
+                    run.cases
+                        .as_ref()
+                        .map_or(0, |cases| position::reached(cases, place, run.memory.len()))
+                })
+                .unwrap_or(0)
+            }
+        }
+    }
+
+    /// The structure step for where the reader is, from either lens.
+    #[must_use]
+    pub fn structure_place(self, cases: &VizCases) -> Place {
+        match self.lens.get_untracked() {
+            Lens::Memory => position::place_of(cases, self.mem_step.get_untracked().index),
+            Lens::Structure => Place {
+                case: self.case_idx.get_untracked(),
+                index: self.step.get_untracked().index,
+            },
+        }
+    }
+
+    /// Stand both lenses on trace step `at`, paused.
+    fn stand_at(self, at: usize) {
+        let found = self.with_run(|run| {
+            let place = run.cases.as_ref().ok().map(|cases| {
+                let place = position::place_of(cases, at);
+                let steps = cases.cases.get(place.case).map_or(1, |graph| graph.steps.len());
+                (place.case, State::at(steps, place.index))
+            });
+            (State::at(run.memory.len(), at), place)
+        });
+        let Some((memory, structure)) = found else {
+            return;
+        };
+        self.mem_step.set(memory);
+        if let Some((case, step)) = structure {
+            self.case_idx.set(case);
+            self.step.set(step);
+        }
+    }
+
+    /// Turn to `lens` at the moment the reader is standing on in the other one.
+    ///
+    /// A memory step the structure lens merged into the step on screen is kept rather than
+    /// rounded: looking across and straight back must not move anybody.
+    pub fn look_through(self, lens: Lens) {
+        if self.lens.get_untracked() == lens {
+            return;
+        }
+        let here = self.mem_step.get_untracked().index;
+        let at = self.with_run(|run| {
+            let cases = run.cases.as_ref().ok()?;
+            let place = self.structure_place(cases);
+            Some(if position::place_of(cases, here) == place {
+                here
+            } else {
+                position::trace_step_of(cases, place, run.memory.len())
+            })
+        });
+        if let Some(at) = at.flatten() {
+            self.stand_at(at);
+        }
+        self.lens.set(lens);
     }
 
     /// Whether the lens on screen has a run it can actually describe. The structure lens needs a
@@ -182,16 +291,19 @@ impl VizPanelStore {
             return Cursor::default();
         };
         let index = self.active_step().get().index;
+        // The program has FINISHED at its last step: that line is the last one that ran, and
+        // pointing a next-line arrow at it would say it is about to run again.
+        let finished = |last: Option<&MemoryStep>| {
+            last.filter(|step| step.ends_run).map(|step| Cursor {
+                executed: Some(step.line).filter(|line| *line > 0),
+                next: None,
+            })
+        };
         // Each lens's steps, as the lines they stand on — the two count different things.
         let lines: Vec<i32> = match self.lens.get() {
             Lens::Memory => {
-                // The program has FINISHED here: the line on this step is the last one that ran,
-                // and pointing a next-line arrow at it would say it is about to run again.
-                if let Some(last) = run.memory.get(index).filter(|step| step.ends_run) {
-                    return Cursor {
-                        executed: Some(last.line).filter(|l| *l > 0),
-                        next: None,
-                    };
+                if let Some(end) = finished(run.memory.get(index)) {
+                    return end;
                 }
                 run.memory.iter().map(|step| step.line).collect()
             }
@@ -199,6 +311,11 @@ impl VizPanelStore {
                 let Ok(cases) = run.cases else {
                     return Cursor::default();
                 };
+                if position::is_last(&cases, self.on_structure())
+                    && let Some(end) = finished(run.memory.last())
+                {
+                    return end;
+                }
                 let case = self.case_idx.get().min(cases.cases.len().saturating_sub(1));
                 cases
                     .cases
@@ -304,49 +421,32 @@ fn ready(
     // Land one step PAST the prompt the reader just answered. The program is deterministic up to
     // that input, so every step before it is the same step — and the one after it is the first
     // that could only happen because of what they typed, which is the whole point of typing it.
-    // Applied to whichever lens asked, since the two count different things.
-    let resume_steps = run.memory.len();
-    let resume_case_steps = run
-        .cases
-        .as_ref()
-        .ok()
-        .and_then(|cases| cases.cases.first().map(|graph| graph.steps.len()))
-        .unwrap_or(0);
+    //
     // A FRESH run that stopped to ask opens where it asked. The question is why the reader is
     // here, and opening at step 1 hands them a puzzle — find the one step that matters — before
     // they can answer it. They can still step back through everything that led there.
-    let waiting = run.waiting;
+    let asked_at = run.waiting.then(|| run.memory.len().saturating_sub(1));
     Effect::new(move |_| {
-        let (target, count) = match store.lens.get_untracked() {
-            Lens::Structure => (store.step, resume_case_steps),
-            Lens::Memory => (store.mem_step, resume_steps),
-        };
-        let landing = match store.resume_at.get_untracked() {
-            Some(at) => {
-                store.resume_at.set(None);
-                State::at(count, at)
-            }
-            None if waiting => State::at_last(count),
-            None => return,
-        };
-        target.set(landing);
-    });
-
-    // `r` re-traces in the modal; here the page owns Trace, so the key is left to the page and
-    // this host binds only playback.
-    player::wire_keys(store.step, zoom, diff, || {});
-
-    // Switching cases restarts playback. Hoisted OUT of the structure lens so toggling lenses
-    // does not stack a fresh effect each time it is rebuilt.
-    let case_switch = store.case_idx;
-    let structure_step = store.step;
-    Effect::new(move |prev: Option<usize>| {
-        let idx = case_switch.get();
-        if prev.is_some_and(|p| p != idx) {
-            structure_step.set(State::initial(1));
+        let resumed = store.resume_at.get_untracked();
+        if let Some(at) = resumed.or(asked_at) {
+            store.stand_at(at);
         }
-        idx
+        if resumed.is_some() {
+            store.resume_at.set(None);
+        }
     });
+
+    // The keys drive the canvas on screen. `r` re-traces in the modal; here the page owns Trace,
+    // so the key is left to the page and this host binds only playback.
+    player::wire_keys(
+        move || match store.lens.get_untracked() {
+            Lens::Structure => store.step,
+            Lens::Memory => store.mem_step,
+        },
+        zoom,
+        diff,
+        || {},
+    );
 
     // `AnyView` is not Clone, so each lens is BUILT on demand rather than built twice and
     // stored — which is also what keeps the hidden lens off the DOM entirely.
@@ -354,7 +454,7 @@ fn ready(
 
     view! {
         <div class="viz-panel__ready">
-            {lens_switch(lens)}
+            {lens_switch(store)}
             {move || match lens.get() {
                 Lens::Structure => structure_lens(&lens_run, structure, store),
                 Lens::Memory => memory_lens(&lens_run, store),
@@ -364,14 +464,15 @@ fn ready(
 }
 
 /// The two questions, as two buttons. Named for what they SHOW, not for how they are drawn.
-fn lens_switch(lens: RwSignal<Lens>) -> impl IntoView {
+fn lens_switch(store: VizPanelStore) -> impl IntoView {
+    let lens = store.lens;
     let tab = move |which: Lens, label: &'static str, title: &'static str| {
         view! {
             <button
                 class="viz-lens__tab"
                 class:viz-lens__tab--on=move || lens.get() == which
                 title=title
-                on:click=move |_| lens.set(which)
+                on:click=move |_| store.look_through(which)
             >
                 {label}
             </button>
@@ -423,7 +524,7 @@ fn structure_lens(
     let stops = player::diff_stops(cases.clone(), case_idx, diff);
     view! {
         <>
-            {player::case_strip(&cases, case_idx)}
+            {player::case_strip(&cases, case_idx, step)}
             {player::controls(zoom, diff)}
             <Stage>
                 {move || {

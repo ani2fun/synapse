@@ -15,6 +15,7 @@ use crate::engine::graph::{NodeId, VizCursor, VizEdge, VizFrame, VizNode};
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiffedStep {
     pub line: i32,
+    pub trace_step: usize,
     pub event: crate::engine::trace::TraceEvent,
     pub nodes: Vec<VizNode>,
     pub edges: Vec<VizEdge>,
@@ -54,6 +55,7 @@ fn diff_at(steps: &[ProjectedStep], i: usize) -> DiffedStep {
         // Step 1 gets no diff cues (narrate(None) → "initial structure").
         return DiffedStep {
             line: cur.line,
+            trace_step: cur.trace_step,
             event: cur.event,
             nodes: cur_nodes,
             edges: cur.edges.clone(),
@@ -151,6 +153,7 @@ fn diff_at(steps: &[ProjectedStep], i: usize) -> DiffedStep {
     nodes.extend(removed);
     DiffedStep {
         line: cur.line,
+        trace_step: cur.trace_step,
         event: cur.event,
         nodes,
         edges: cur.edges.clone(),

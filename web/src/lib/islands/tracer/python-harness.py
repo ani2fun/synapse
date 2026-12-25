@@ -1,7 +1,7 @@
 # ──────────────────────────────────────────────────────────────────
-# SYNAPSE PYTHON TRACER HARNESS (step 28)
+# SYNAPSE PYTHON TRACER HARNESS
 # ──────────────────────────────────────────────────────────────────
-# A sys.settrace harness ported from the Cortex oracle. The user's source is
+# A sys.settrace harness. The user's source is
 # base64-embedded (python.ts substitutes the placeholder below), compiled
 # under the filename "<traced>", and executed while a trace function snapshots
 # the call stack + heap on every line/call/return event in a user frame. The
@@ -10,8 +10,9 @@
 #
 # Budgets keep a teaching-size run bounded: 600 steps, 400 objects, depth 60,
 # 512 KB payload (drop the LAST quarter of steps repeatedly if over — keep the
-# setup + early iterations). Names are `_syn_*` so they're filtered out of the
-# user's locals.
+# setup + early iterations). At the step limit the program ENDS, trace in hand: run
+# on, an endless loop would spend the whole time limit and lose the trace with it.
+# Names are `_syn_*` so they're filtered out of the user's locals.
 #
 # A RUN THAT ENDS BADLY still reports why: an uncaught exception, or a source that
 # never compiled at all, is the only useful thing such a run has to say. The steps
@@ -38,7 +39,8 @@
 # three values must report exactly those three, in order — each as
 # {"v": value, "at": the step that read it}, because the client walks the steps
 # and has to know which values the program had reached by the one on screen.
-import sys, json, base64, math, types
+import sys, os, json, base64, math, types
+from collections import deque as _syn_deque
 
 _syn_source = base64.b64decode("__SYNAPSE_USER_SOURCE_B64__").decode("utf-8")
 _syn_steps = []
@@ -133,12 +135,19 @@ def _syn_signature(fn):
     return "%s(%s)" % (fn.__name__, ", ".join(params))
 
 def _syn_scalar(v):
+    # A "word" is a value with a name rather than a JSON spelling: `inf` is not the string "inf",
+    # and an int past 64 bits would reach the client rounded.
+    if isinstance(v, int) and not isinstance(v, bool) and v.bit_length() > 63:
+        digits = str(v) if v.bit_length() < 4096 else hex(v)
+        return (True, {"word": digits if len(digits) <= 80 else digits[:80] + "…"})
     if v is None or isinstance(v, bool) or isinstance(v, int):
         return (True, v)
     if isinstance(v, float):
-        return (True, v if math.isfinite(v) else repr(v))
+        return (True, v if math.isfinite(v) else {"word": repr(v)})
     if isinstance(v, str):
-        return (True, v if len(v) <= 80 else v[:80] + "…")
+        # Half a surrogate pair is a legal str and not legal JSON text.
+        text = v[:80].encode("utf-8", "replace").decode("utf-8")
+        return (True, text if len(v) <= 80 else text + "…")
     return (False, None)
 
 # Snapshot the call stack (a list of (fn_name, locals_items, comp_items), innermost first) into the
@@ -153,7 +162,8 @@ def _syn_snapshot(frame_specs):
         if oid in heap:
             return {"ref": oid}
         if len(heap) >= _syn_max_objects or depth >= _syn_max_depth:
-            _syn_truncated[0] = True
+            # The reference stays and its object is left out. Not `truncated`, which says the
+            # STORY was cut short: this step is a real one, and so is every step after it.
             return {"ref": oid}
         if isinstance(v, types.FunctionType):
             heap[oid] = {"type": "function", "sig": _syn_signature(v)}
@@ -186,6 +196,11 @@ def _syn_snapshot(frame_specs):
         if isinstance(v, (list, tuple)):
             kind = "list" if isinstance(v, list) else "tuple"
             heap[oid] = {"type": kind,
+                         "items": [visit(x, depth + 1) for x in list(v)[:_syn_max_objects]]}
+        elif isinstance(v, (_syn_deque, set, frozenset)):
+            # Neither has a `__dict__` to read, so without this both draw as an empty box.
+            heap[oid] = {"type": "list" if isinstance(v, _syn_deque) else "set",
+                         "cls": type(v).__name__,
                          "items": [visit(x, depth + 1) for x in list(v)[:_syn_max_objects]]}
         elif isinstance(v, dict):
             entries = []
@@ -296,6 +311,11 @@ def _syn_tracer(frame, event, arg):
     if event in ("line", "call", "return"):
         if frame.f_lineno <= 0:
             return _syn_tracer
+        if len(_syn_steps) >= _syn_step_limit:
+            sys.settrace(None)
+            _syn_truncated[0] = True
+            _syn_flush()
+            os._exit(0)
         try:
             specs = _syn_collect_frames(frame)
             if event == "return" and specs and frame.f_code.co_name != "<module>":
@@ -317,10 +337,22 @@ def _syn_tracer(frame, event, arg):
             })
         except Exception:
             pass
-        if len(_syn_steps) >= _syn_step_limit:
-            _syn_truncated[0] = True
-            sys.settrace(None)
     return _syn_tracer
+
+def _syn_flush():
+    steps = _syn_steps
+    while True:
+        payload = json.dumps({"lang": "python", "steps": steps, "truncated": _syn_truncated[0],
+                              "inputs": _syn_inputs, "waiting": _syn_waiting[0],
+                              "prompt": _syn_prompt[0], "error": _syn_error[0]})
+        if len(payload) <= _syn_max_payload or len(steps) <= 1:
+            break
+        steps = steps[:-(len(steps) // 4 + 1)]
+        _syn_truncated[0] = True
+    _syn_stdout.write("\n__SYNAPSE_HEAP_BEGIN__")
+    _syn_stdout.write(payload)
+    _syn_stdout.write("__SYNAPSE_HEAP_END__\n")
+    _syn_stdout.flush()
 
 try:
     _syn_compiled = None
@@ -347,20 +379,13 @@ try:
             # TRUE step is the one that raised, and the rest is an artifact of how we watch.
             if _syn_raised_at[0] is not None:
                 del _syn_steps[_syn_raised_at[0] + 1:]
-            _syn_error[0] = {"type": type(_syn_dead).__name__,
-                             "message": str(_syn_dead)[:200],
-                             "line": _syn_steps[-1]["line"] if _syn_steps else 0}
+            # `sys.exit()` is how a program ends on purpose. With a message or a non-zero code it
+            # is reporting a failure, and the reader should see which.
+            if not (isinstance(_syn_dead, SystemExit) and not _syn_dead.code):
+                _syn_error[0] = {"type": type(_syn_dead).__name__,
+                                 "message": str(_syn_dead)[:200],
+                                 "line": _syn_steps[-1]["line"] if _syn_steps else 0}
         finally:
             sys.settrace(None)
 finally:
-    while True:
-        _syn_payload = json.dumps({"steps": _syn_steps, "truncated": _syn_truncated[0],
-                                   "inputs": _syn_inputs, "waiting": _syn_waiting[0],
-                                   "prompt": _syn_prompt[0], "error": _syn_error[0]})
-        if len(_syn_payload) <= _syn_max_payload or len(_syn_steps) <= 1:
-            break
-        _syn_steps = _syn_steps[:-(len(_syn_steps) // 4 + 1)]
-        _syn_truncated[0] = True
-    sys.stdout.write("\n__SYNAPSE_HEAP_BEGIN__")
-    sys.stdout.write(_syn_payload)
-    sys.stdout.write("__SYNAPSE_HEAP_END__\n")
+    _syn_flush()

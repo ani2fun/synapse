@@ -1,8 +1,7 @@
 //! The CORTEX PARITY gate: the 16 goldens are a reference pipeline's finished output, pinned
 //! byte-exact; the paired inputs are hand-built traces stored as JSON. Each fixture adapts
 //! through the REAL Rust pipeline and must match its golden after normalisation —
-//! `normalize` erases exactly the three deliberate-delta fields (`structureType` → None,
-//! `cardCursor` → [], `unchanged` → false); ANY other difference fails.
+//! `normalize` erases exactly the deliberate-delta fields it lists; ANY other difference fails.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -32,12 +31,14 @@ fn golden(name: &str) -> VizCases {
     serde_json::from_str(&json).unwrap()
 }
 
-/// The FOUR deliberate deltas, erased on BOTH sides before compare:
+/// The FIVE deliberate deltas, erased on BOTH sides before compare:
 /// `structureType` (chrome inference deleted) · `cardCursor` (the arrow-layer feature is
 /// cut) · `unchanged` (this pipeline additionally diffs edges) · frame locals' `value` AND
 /// `changed` (the list preview here is widened from 3 elements to 12, which also lets
 /// `changed` see mutations past index 2 that a narrower preview would mask; the goldens
-/// keep the narrower preview's values, and the new behavior is pinned by its own test below).
+/// keep the narrower preview's values, and the new behavior is pinned by its own test below) ·
+/// `traceStep` (the goldens carry no trace position; `every_step_says_where_in_the_trace_it_is`
+/// pins it).
 fn normalize(cases: &VizCases) -> VizCases {
     VizCases {
         cases: cases
@@ -51,6 +52,7 @@ fn normalize(cases: &VizCases) -> VizCases {
                         structure_type: None,
                         card_cursor: Vec::new(),
                         unchanged: false,
+                        trace_step: 0,
                         frames: s
                             .frames
                             .iter()

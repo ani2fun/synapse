@@ -517,6 +517,14 @@ export function createEditor(container: HTMLElement, opts: EditorOptions): Edito
   if (opts.tabSize != null) editor.getModel()?.updateOptions({ tabSize: opts.tabSize, indentSize: opts.tabSize });
   // One collection, replaced wholesale on every step (SourcePane calls this once per step change).
   const highlights = editor.createDecorationsCollection([]);
+  /** The line the highlights keep in view. */
+  let followed: number | null = null;
+  const follow = () => {
+    if (followed != null) editor.revealLineInCenterIfOutsideViewport(followed);
+  };
+  // Whatever sits under the editor grows and shrinks as the reader steps — output arrives, a strip
+  // is opened — and each change can push the line being shown out of the space that is left.
+  editor.onDidLayoutChange(follow);
   return {
     dispose: () => editor.dispose(),
     // monaco.editor.setTheme is GLOBAL (re-themes every editor) — cheap + idempotent. The reader's theme
@@ -603,8 +611,8 @@ export function createEditor(container: HTMLElement, opts: EditorOptions): Edito
       highlights.set(decos);
       // Follow the line about to run; fall back to the one that just did, so the last step of a
       // trace still scrolls somewhere rather than nowhere.
-      const follow = next ?? executed;
-      if (follow != null) editor.revealLineInCenterIfOutsideViewport(follow);
+      followed = next ?? executed;
+      follow();
     },
   };
 }

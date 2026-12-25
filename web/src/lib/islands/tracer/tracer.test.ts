@@ -24,7 +24,7 @@ function decodeEmbedded(wrapped: string, marker: RegExp): string {
 
 describe("the placeholder is fully substituted", () => {
   // THE trap. `java-harness.java` mentions the placeholder twice — once in a header comment
-  // (line 3) and once in the constant that actually matters (line 80) — so `replace` would
+  // and once in the constant that actually matters — so `replace` would
   // substitute the COMMENT and leave `USER_SOURCE_B64` holding the literal string. The harness
   // then compiles, runs, and decodes a placeholder as if it were the user's program.
   it("leaves no literal placeholder in the wrapped Java", () => {
@@ -142,6 +142,11 @@ describe("the Python harness reports what it did with stdin", () => {
     expect(pythonHarness).toContain('"error": _syn_error[0]');
   });
 
+  it("ends the program at the step limit, with its trace", () => {
+    // Run on, an endless loop spends the whole time limit and the sandbox kills it, trace and all.
+    expect(pythonHarness).toMatch(/len\(_syn_steps\) >= _syn_step_limit:\n[^]*?_syn_flush\(\)\n\s+os\._exit\(0\)/);
+  });
+
   it("trims the steps an uncaught exception leaves behind as it unwinds", () => {
     // A `return` per frame at the line that raised. Kept, they end the story on a return the
     // reader never wrote, with both debugger arrows on one line.
@@ -217,5 +222,31 @@ describe("the Python harness reports the program's own shape", () => {
   it("lists the dunder methods the reader wrote, and none of the ones Python adds", () => {
     // `__init__` is the reader's; `__module__`, `__qualname__` and `__dict__` are bookkeeping.
     expect(pythonHarness).toContain('if mk.startswith("__") and not isinstance(mv, types.FunctionType):');
+  });
+});
+
+/**
+ * The Java harness's half of the same contract, asserted against its SOURCE. The behaviour needs
+ * a real JVM and is pinned by `server/tests/java_tracer_it.rs`; these catch a renamed key, which
+ * decodes to a default and so fails without a sound.
+ */
+describe("the Java harness reports what the client decodes", () => {
+  it("names its language, its ending and its input under the keys the decoder reads", () => {
+    expect(javaHarness).toContain('{\\"lang\\":\\"java\\",\\"steps\\":[');
+    for (const key of ["truncated", "inputs", "waiting", "prompt", "error", "statics", "out"]) {
+      expect(javaHarness).toContain(`\\"${key}\\":`);
+    }
+  });
+
+  it("keeps the heap markers the decoder splits on", () => {
+    expect(javaHarness).toContain("\\n__SYNAPSE_HEAP_BEGIN__{");
+    expect(javaHarness).toContain("}__SYNAPSE_HEAP_END__\\n");
+  });
+
+  it("compiles the reader's source as written, away from its own classes", () => {
+    // An empty class path, so a program that forgot to define `Frame` is told so rather than
+    // quietly borrowing the tracer's.
+    expect(javaHarness).toContain('"-classpath", ""');
+    expect(javaHarness).toContain("new Source(source)");
   });
 });

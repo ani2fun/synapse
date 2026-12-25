@@ -130,11 +130,11 @@
                      flex-direction: column; }
 .vlab__bench { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 260px; }
 .vlab__bench > div { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-/* `margin-top` is the gap a runnable keeps from the PROSE above it in a lesson. This one is a
-   pane's first child, so that gap is measured against nothing and only pushes the editor's bar
-   off the canvas header's band. */
+/* A runnable's margins are the gaps it keeps from the PROSE around it in a lesson. This one is a
+   pane's first child: the gap above is measured against nothing and pushes the editor's bar off
+   the canvas header's band, and the one below strands the console it belongs to. */
 .vlab .lab-pane--r .runnable { display: flex; flex-direction: column; flex: 1 1 auto;
-                               min-height: 0; margin-top: 0; }
+                               min-height: 0; margin: 0; }
 .vlab .lab-pane--r .runnable__bar,
 .vlab .lab-pane--r .runnable__out { flex: 0 0 auto; }
 
@@ -143,6 +143,12 @@
    and no padding of its own: an empty box under the editor would read as a broken pane. Its own
    children bring the rules. */
 .vlab__console { flex: none; }
+
+/* ── one output at a time ──
+   The Run's result and the trace's output say the same thing at two speeds. The page names the one
+   the reader last asked for on the pane, and the other steps aside, its question with it. */
+.vlab .lab-pane--r[data-reading="trace"] .runnable__out,
+.vlab .lab-pane--r[data-reading="run"] :is(.viz-console__output, .viz-input) { display: none; }
 
 /* ── the panel ──
    Scoped here rather than in viz.css because these are the DOCKED player's proportions: the
@@ -188,6 +194,7 @@
                               font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
                               color: var(--text-faint); }
 .viz-console__strip[open] .viz-frames { max-height: 30vh; overflow: auto; margin-top: 8px; }
+.viz-console__output .viz-output__pre { margin-top: 8px; }
 .viz-console__none { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); }
 
 /* ── the cursor legend ──

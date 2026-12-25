@@ -1,16 +1,18 @@
 //! Stage 1: string synthesis + helper-step filter. If the
 //! root hint names a string local, materialise it as an `Arr` of 1-char cells so two-pointer
 //! string problems render as an array; then drop steps whose active frame is a constructor/
-//! builder (setup noise, not algorithm steps).
+//! builder (setup noise, not algorithm steps). Being the first stage to drop any, it stamps every
+//! step with its index in the trace first.
 
 use crate::engine::adapt::vocab;
-use crate::engine::trace::{ArrKind, HeapObject, HeapScalar, HeapStep, HeapTrace, HeapValue};
+use crate::engine::trace::{ArrKind, HeapObject, HeapScalar, HeapStep, HeapTrace, HeapValue, Lang};
 
 /// The trace after cleanup.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CleanedTrace {
     pub steps: Vec<HeapStep>,
     pub truncated: bool,
+    pub lang: Lang,
 }
 
 #[must_use]
@@ -19,6 +21,8 @@ pub fn clean(trace: &HeapTrace, root_hint: Option<&str>) -> CleanedTrace {
     let kept = synthesised
         .steps
         .into_iter()
+        .enumerate()
+        .map(|(at, step)| HeapStep { at, ..step })
         .filter(|step| {
             !step
                 .frames
@@ -29,6 +33,7 @@ pub fn clean(trace: &HeapTrace, root_hint: Option<&str>) -> CleanedTrace {
     CleanedTrace {
         steps: kept,
         truncated: trace.truncated,
+        lang: trace.lang,
     }
 }
 
@@ -61,6 +66,7 @@ fn synthesize_string_arrays(trace: &HeapTrace, root_hint: Option<&str>) -> HeapT
                 synth_id.clone(),
                 HeapObject::Arr {
                     kind: ArrKind::Lst,
+                    cls: String::new(),
                     items,
                 },
             );

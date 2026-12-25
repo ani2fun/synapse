@@ -30,7 +30,9 @@ pub struct Run {
     pub cases: Result<VizCases, String>,
     pub memory: Vec<MemoryStep>,
     pub program_out: String,
-    /// Every value `input()` was served, in order, each with the step that read it — what a
+    /// The program was stopped at a limit while still running, so the last step is not its end.
+    pub truncated: bool,
+    /// Every line of input the program read, in order, each with the step that read it — what a
     /// re-run replays to get back here, and what tells a reader mid-trace which of them the
     /// program has actually reached.
     pub inputs: Vec<Served>,
@@ -267,8 +269,9 @@ fn outcome(key: &Key, stdout: &str, stderr: &str, compile_output: &str) -> Trace
                 key.structure.token(),
             )
             .map_err(|error| error.message()),
-            memory: memory::project_all(&trace.steps),
+            memory: memory::project_all(&trace.steps, trace.lang),
             program_out,
+            truncated: trace.truncated,
             inputs: trace.inputs,
             waiting: trace.waiting,
             prompt: trace.prompt,

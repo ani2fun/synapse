@@ -122,7 +122,7 @@ fn every_step_carries_how_far_the_output_had_got() {
 
 #[test]
 fn a_step_that_names_no_offset_has_printed_nothing() {
-    // The Java harness records none of this; nothing printed is the only honest reading, and it
+    // A trace may carry no offset at all; nothing printed is the only honest reading, and it
     // is what an offset of 0 means anyway.
     let trace = decode(&wrap("", r#"{"steps":[{"line":1}]}"#))
         .unwrap()
@@ -193,4 +193,66 @@ fn a_comprehension_arrives_apart_from_its_owners_locals_and_absent_reads_as_none
         [("r".to_owned(), HeapValue::Scalar(HeapScalar::I(1)))]
     );
     assert!(trace.steps[1].frames[0].comprehension.is_empty());
+}
+
+// ── what the harnesses say that JSON has no spelling for ─────────────────────
+
+fn one_step(rest: &str) -> HeapStep {
+    let json = format!(
+        "{HEAP_BEGIN}{{\"lang\":\"java\",\"steps\":[{{\"line\":1,\"event\":\"line\",{rest}}}]}}{HEAP_END}"
+    );
+    let trace = decode(&json).unwrap().trace.unwrap();
+    assert_eq!(trace.lang, Lang::Java);
+    trace.steps.into_iter().next().unwrap()
+}
+
+#[test]
+fn a_char_and_a_word_are_values_and_not_text() {
+    let step = one_step(
+        r#""frames":[{"fn":"main","locals":{"c":{"ch":"a"},"light":{"word":"GREEN"},"s":"a","odd":{"new":1}}}],"heap":{}"#,
+    );
+    let values: Vec<&HeapValue> = step.frames[0].locals.iter().map(|(_, v)| v).collect();
+    assert_eq!(
+        values,
+        [
+            &HeapValue::Scalar(HeapScalar::C('a')),
+            &HeapValue::Scalar(HeapScalar::W("GREEN".to_owned())),
+            &HeapValue::Scalar(HeapScalar::S("a".to_owned())),
+            &HeapValue::Scalar(HeapScalar::Null),
+        ]
+    );
+}
+
+#[test]
+fn containers_keep_the_name_their_language_gives_them() {
+    let step = one_step(
+        r#""frames":[],"heap":{"a":{"type":"array","cls":"int[1]","items":[5]},"b":{"type":"set","cls":"TreeSet","items":[]},"c":{"type":"dict","cls":"HashMap","entries":[]},"d":{"type":"list","items":[]}}"#,
+    );
+    let names: Vec<String> = step.heap.values().map(HeapObject::type_name).collect();
+    assert_eq!(names, ["int[1]", "TreeSet", "HashMap", "list"]);
+    assert!(matches!(
+        step.heap["b"],
+        HeapObject::Arr {
+            kind: ArrKind::Set,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn static_fields_travel_with_the_step_in_order() {
+    let step = one_step(r#""frames":[],"heap":{},"statics":{"Main.n":3,"Main.head":{"ref":"o1"}}"#);
+    assert_eq!(
+        step.statics,
+        [
+            ("Main.n".to_owned(), HeapValue::Scalar(HeapScalar::I(3))),
+            ("Main.head".to_owned(), HeapValue::Ref("o1".to_owned())),
+        ]
+    );
+}
+
+#[test]
+fn a_trace_that_names_no_language_is_pythons() {
+    let json = format!("{HEAP_BEGIN}{{\"steps\":[]}}{HEAP_END}");
+    assert_eq!(decode(&json).unwrap().trace.unwrap().lang, Lang::Python);
 }

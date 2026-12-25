@@ -9,9 +9,11 @@
 //! It shares the panel's store, so the two surfaces cannot disagree: one step index, one lens,
 //! one run. The page mounts them into two of its own nodes and never mediates between them.
 //!
-//! THE PROGRAM'S OUTPUT ARRIVES AS THE READER STEPS, because showing all of it at step 0 hands
-//! them the answer before the program has worked it out. Every trace step records how many bytes
-//! had been printed by the time it ran, and the strip shows that prefix.
+//! THE PROGRAM'S OUTPUT ARRIVES AS THE READER STEPS, in either lens, because showing all of it at
+//! step 0 hands them the answer before the program has worked it out. Every trace step records
+//! how many bytes had been printed by the time it ran, and the strip shows that prefix. It is the
+//! one place the output appears while a trace is on screen: the page puts the workbench's own Run
+//! result away until Run is pressed again.
 //!
 //! A RUN THAT ENDED BADLY says so, in a card that does not wait to be stepped to. An uncaught
 //! exception is a fact about the whole run, not about one step, and a reader who has to walk 200
@@ -66,6 +68,7 @@ fn ready(run: &Run, key: session::Key, store: VizPanelStore) -> impl IntoView + 
     view! {
         <div class="viz-console__body">
             {error_card(run, store)}
+            {run.truncated.then(|| player::cut_short(run.memory.len()))}
             {cursor_legend(store)}
             {input_strip(run, key, store)}
             <details class="viz-console__strip">
@@ -88,7 +91,7 @@ fn ready(run: &Run, key: session::Key, store: VizPanelStore) -> impl IntoView + 
                     ),
                 }}
             </details>
-            <div class="viz-console__strip">{output_strip(run, store)}</div>
+            {output_strip(run, store)}
         </div>
     }
 }
@@ -134,11 +137,10 @@ fn error_card(run: &Run, store: VizPanelStore) -> AnyView {
 
 /// What the program has printed BY THE STEP ON SCREEN — the prefix, not the whole run.
 ///
-/// Only the memory lens can do that honestly. Its steps are the raw trace, one per recorded
-/// event, each carrying the byte count; the structure lens counts adapted, coalesced, per-case
-/// steps with no trace step behind them, so an offset there would be invented, and inventing one
-/// prints output the program had not reached. That lens gets the whole run, which is what it
-/// showed before either way.
+/// The byte counts belong to TRACE steps, so the structure lens is read through the last trace
+/// step its own step stands for (`VizPanelStore::reached`). The LAST step shows everything: a
+/// program that printed and then stopped on one line — a crash, an exit, a question — recorded no
+/// step after the text appeared.
 fn output_strip(run: &Run, store: VizPanelStore) -> impl IntoView + use<> {
     let full = run.program_out.clone();
     let printed_anything = !full.trim().is_empty();
@@ -148,27 +150,25 @@ fn output_strip(run: &Run, store: VizPanelStore) -> impl IntoView + use<> {
     // forever while the line the reader just executed sits below the fold.
     let pre: NodeRef<leptos::html::Pre> = NodeRef::new();
     Effect::new(move |_| {
-        let _ = store.mem_step.get();
-        let _ = store.lens.get();
+        let _ = store.reached();
         if let Some(node) = pre.get() {
             node.set_scroll_top(node.scroll_height());
         }
     });
     view! {
-        <details class="viz-output" open=printed_anything>
-            <summary class="viz-output__summary">"Program output"</summary>
+        <details class="viz-console__strip viz-console__output" open=printed_anything>
+            <summary class="viz-console__strip-summary">"Output"</summary>
             <pre class="viz-output__pre" node_ref=pre>
                 {move || {
-                    let shown = match store.lens.get() {
-                        Lens::Structure => full.as_str(),
-                        Lens::Memory => offsets
-                            .get(store.mem_step.get().index)
-                            // A byte count the harness recorded against this very string always
-                            // lands on a character boundary; `get` refuses rather than panics if
-                            // it somehow does not.
-                            .and_then(|at| full.get(..*at))
-                            .unwrap_or(full.as_str()),
-                    };
+                    let at = store.reached();
+                    let shown = offsets
+                        .get(at)
+                        .filter(|_| at + 1 < offsets.len())
+                        // A byte count the harness recorded against this very string always lands
+                        // on a character boundary; `get` refuses rather than panics if it somehow
+                        // does not.
+                        .and_then(|bytes| full.get(..*bytes))
+                        .unwrap_or(full.as_str());
                     if shown.is_empty() {
                         if printed_anything {
                             "(nothing printed yet)".to_owned()
@@ -206,6 +206,9 @@ fn memory_frames(steps: &[MemoryStep], store: VizPanelStore) -> impl IntoView + 
                 };
                 step.frames
                     .iter()
+                    // Static fields are on the canvas; nothing called them, so they are not on
+                    // the stack.
+                    .filter(|frame| !frame.is_static)
                     .map(|frame| {
                         let class = if frame.is_active {
                             "viz-frame viz-frame--active"
@@ -309,7 +312,7 @@ fn input_strip(run: &Run, key: session::Key, store: VizPanelStore) -> AnyView {
         .enumerate()
         .map(|(i, input)| {
             let at = input.at;
-            let read_by_now = move || store.active_step().get().index >= at;
+            let read_by_now = move || store.reached() >= at;
             view! {
                 <li class="viz-input__served" class:viz-input__served--read=read_by_now>
                     <span class="viz-input__n">{format!("{}.", i + 1)}</span>
@@ -348,6 +351,8 @@ fn ask_box(
 ) -> impl IntoView + use<> {
     let pending = RwSignal::new(String::new());
     let prompt = run.prompt.clone();
+    // The trace ends on the step that asked.
+    let asked_at = run.memory.len().saturating_sub(1);
     // FOCUSED, not merely present: the program is stopped on this question, so typing is the
     // next thing the reader does. The `autofocus` attribute cannot do it — a browser honours it
     // only when nothing else on the page already holds focus, and the editor or a transport
@@ -361,8 +366,7 @@ fn ask_box(
     let submit = move || {
         let mut next = key.clone();
         next.stdin = session::replay_stdin(&history, &pending.get_untracked());
-        let landing = store.active_step().get_untracked();
-        store.resume_at.set(Some(landing.index + 1));
+        store.resume_at.set(Some(asked_at + 1));
         store.show(session::obtain(next));
     };
     let on_enter = submit.clone();

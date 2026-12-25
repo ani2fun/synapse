@@ -15,7 +15,7 @@ use viz_wasm::engine::adapt::snapshot::HeapSnapshot;
 use viz_wasm::engine::adapt::{self, VizError};
 use viz_wasm::engine::graph::{NodeId, VizNode};
 use viz_wasm::engine::trace::{
-    ArrKind, HeapFrame, HeapObject, HeapScalar, HeapStep, HeapTrace, HeapValue, TraceEvent,
+    ArrKind, HeapFrame, HeapObject, HeapScalar, HeapStep, HeapTrace, HeapValue, Lang, TraceEvent,
 };
 
 // ── tiny builders ─────────────────────────────────────────────────────────────
@@ -49,7 +49,7 @@ fn step(line: i32, locals: Vec<(&str, HeapValue)>, heap: Vec<(&str, HeapObject)>
             comprehension: Vec::new(),
         }],
         heap: heap.into_iter().map(|(id, o)| (id.to_owned(), o)).collect(),
-        out: 0,
+        ..HeapStep::default()
     }
 }
 
@@ -78,8 +78,7 @@ fn pstep(line: i32, ids: &[(&str, &str)]) -> ProjectedStep {
             .collect(),
         edges: Vec::new(),
         cursor: Vec::new(),
-        frames: Vec::new(),
-        structure_type: None,
+        ..ProjectedStep::default()
     }
 }
 
@@ -96,7 +95,7 @@ fn cleanup_synthesises_a_hinted_string_as_char_cells_and_rebinds_the_local() {
     let s0 = &cleaned.steps[0];
     let arr = s0.heap.get("__syn_str_s").unwrap();
     match arr {
-        HeapObject::Arr { kind, items } => {
+        HeapObject::Arr { kind, items, .. } => {
             assert_eq!(*kind, ArrKind::Lst);
             assert_eq!(items.len(), 2);
         }
@@ -410,6 +409,7 @@ fn the_callstack_route_projects_frames_as_a_growing_stack() {
 fn narration_reads_initial_then_cursor_moves() {
     let arr = HeapObject::Arr {
         kind: ArrKind::Lst,
+        cls: String::new(),
         items: vec![int(7), int(8)],
     };
     let s1 = step(
@@ -434,4 +434,96 @@ fn narration_reads_initial_then_cursor_moves() {
     let noc = adapt::adapt(&trace(vec![noc1]), "x", "list", None, None, "t").unwrap();
     assert_eq!(noc.cases[0].steps[0].annotation.title, "initial structure");
     drop(bare);
+}
+
+// ── statics, language and trace position ─────────────────────────────────────
+
+fn with_statics(step: HeapStep, statics: &[(&str, HeapValue)]) -> HeapStep {
+    HeapStep {
+        statics: statics
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), v.clone()))
+            .collect(),
+        ..step
+    }
+}
+
+#[test]
+fn a_static_field_can_be_named_as_the_root_by_field_or_in_full() {
+    let s = with_statics(
+        step(
+            1,
+            vec![("other", sref("b"))],
+            vec![("a", node_obj(1, None)), ("b", node_obj(2, None))],
+        ),
+        &[("Main.head", sref("a"))],
+    );
+    let steps = std::slice::from_ref(&s);
+    for hint in ["head", "Main.head"] {
+        assert_eq!(
+            rooting::resolve_root_id(steps, Some(hint), "list"),
+            Some("a".to_owned()),
+            "{hint}"
+        );
+        assert_eq!(rooting::root_id_in_step(&s, hint), Some("a".to_owned()), "{hint}");
+    }
+    assert_eq!(rooting::resolve_root_id(steps, Some("Main.tail"), "list"), None);
+}
+
+#[test]
+fn a_local_hides_a_static_of_the_same_name() {
+    let s = with_statics(
+        step(
+            1,
+            vec![("head", sref("b"))],
+            vec![("a", node_obj(1, None)), ("b", node_obj(2, None))],
+        ),
+        &[("Main.head", sref("a"))],
+    );
+    assert_eq!(rooting::root_id_in_step(&s, "head"), Some("b".to_owned()));
+}
+
+#[test]
+fn every_step_says_where_in_the_trace_it_is() {
+    // Step 1 is a constructor's, dropped by cleanup, and step 3 repeats step 2.
+    let holding = |line: i32, v: i64| step(line, vec![("head", sref("a"))], vec![("a", node_obj(v, None))]);
+    let mut constructor = holding(9, 1);
+    constructor.frames[0].fn_name = "<init>".to_owned();
+    let steps = vec![
+        holding(1, 1),
+        constructor,
+        holding(2, 1),
+        holding(2, 1),
+        holding(3, 5),
+    ];
+    let cases = adapt::adapt(&trace(steps), "", "list", Some("head"), None, "t").unwrap();
+    let at: Vec<usize> = cases.cases[0].steps.iter().map(|s| s.trace_step).collect();
+    assert_eq!(at, [0, 2, 4]);
+}
+
+#[test]
+fn the_frames_panel_speaks_the_traces_language() {
+    let run = |lang: Lang| {
+        let s = step(
+            1,
+            vec![
+                ("head", sref("a")),
+                ("done", HeapValue::Scalar(HeapScalar::B(true))),
+                ("next", HeapValue::Scalar(HeapScalar::Null)),
+            ],
+            vec![("a", node_obj(1, None))],
+        );
+        let t = HeapTrace {
+            lang,
+            ..trace(vec![s])
+        };
+        let cases = adapt::adapt(&t, "", "list", Some("head"), None, "t").unwrap();
+        let locals = &cases.cases[0].steps[0].frames[0].locals;
+        locals[1..]
+            .iter()
+            .map(|l| format!("{} {}", l.type_name, l.value))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(Lang::Java), ["boolean true", "null null"]);
+    assert_eq!(run(Lang::Python), ["bool True", "None None"]);
 }

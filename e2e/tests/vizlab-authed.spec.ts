@@ -6,8 +6,8 @@
 // does not enforce the submit allowlist, so `tester` passes the gate as any signed-in account does.
 //
 // What this suite can prove is the SHAPE: the two panes, an editable workbench, the structure
-// picker fed by the wasm's own vocabulary, and the export control. It never presses Trace — that
-// runs real code in the sandbox.
+// picker fed by the wasm's own vocabulary, and the export control. Nothing here runs real code: the
+// one test that presses Run and Trace answers `/api/run` itself.
 //
 // The picker is the load-bearing assertion. It renders EMPTY until the wasm bundle lands and
 // hands over `viz_structures()`, so a populated one proves three things at once: the lazy loader
@@ -110,5 +110,64 @@ test.describe("signed-in /viz — the lab behind the gate", () => {
 
     await page.reload();
     await expect(page.locator(".lab-pane--r .view-lines")).toContainText("kept = 42", { timeout: 30_000 });
+  });
+
+  test("one output at a time, arriving with the step in whichever lens is on screen", async ({ page }) => {
+    // A canned run: `arr` is made, sorted, printed. Nothing is printed until the last step, and the
+    // structure lens merges the last two (one line, one drawing), so the lenses count 3 and 4.
+    const at = (line: number, items: number[] | null, out: number, event = "line") => ({
+      line,
+      event,
+      out,
+      frames: [{ fn: "<module>", locals: items == null ? {} : { arr: { ref: "o1" } } }],
+      heap: items == null ? {} : { o1: { type: "list", items } },
+    });
+    const trace = {
+      lang: "python",
+      truncated: false,
+      steps: [at(1, null, 0), at(2, [9, 3], 0), at(7, [3, 9], 0), at(7, [3, 9], 7, "return")],
+    };
+    await page.route("**/api/run", async (route) => {
+      const traced = (route.request().postDataJSON() as { source: string }).source.includes("SYNAPSE_HEAP");
+      const heap = `__SYNAPSE_HEAP_BEGIN__${JSON.stringify(trace)}__SYNAPSE_HEAP_END__`;
+      await route.fulfill({
+        json: { status: "Accepted", stdout: `[3, 9]\n${traced ? heap : ""}`, stderr: "", compileOutput: "" },
+      });
+    });
+    await page.goto(LAB);
+    await expect(page.locator(".vlab__select option")).toHaveCount(17, { timeout: 30_000 });
+    const ran = page.locator(".runnable__out");
+    const stepped = page.locator(".viz-console__output");
+    const position = page.locator(".transport__label");
+
+    await page.locator(".runnable__run").click();
+    await expect(ran).toContainText("[3, 9]");
+
+    // Tracing puts the Run's answer away: beside a story that has not reached it, it is a spoiler.
+    await page.locator(".vlab__trace").click();
+    await expect(stepped).toContainText("(nothing printed yet)");
+    await expect(ran).toBeHidden();
+    await expect(position).toHaveText("1 / 3");
+
+    await page.keyboard.press("ArrowRight");
+    await expect(position).toHaveText("2 / 3");
+    await expect(stepped).toContainText("(nothing printed yet)");
+
+    // The other lens opens at the same moment, and the keys now drive it.
+    await page.locator(".viz-lens__tab", { hasText: "Frames & objects" }).click();
+    await expect(position).toHaveText("2 / 4");
+    await page.keyboard.press("ArrowRight");
+    await expect(position).toHaveText("3 / 4");
+    await expect(stepped).toContainText("(nothing printed yet)");
+    await page.keyboard.press("ArrowRight");
+    await expect(stepped).toContainText("[3, 9]");
+
+    await page.locator(".viz-lens__tab", { hasText: "Structure" }).click();
+    await expect(position).toHaveText("3 / 3");
+    await expect(stepped).toContainText("[3, 9]");
+
+    await page.locator(".runnable__run").click();
+    await expect(ran).toBeVisible();
+    await expect(stepped).toBeHidden();
   });
 });

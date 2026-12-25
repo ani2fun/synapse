@@ -215,28 +215,25 @@ fn ready(
     let ended_badly = run.error.as_ref().map(|error| {
         view! { <div class="viz-error viz-error--flat">{player::error_summary(error)}</div> }
     });
+    let cut_short = run.truncated.then(|| player::cut_short(run.memory.len()));
     let case_idx = RwSignal::new(0usize);
     let zoom = RwSignal::new(1.0_f64);
     let diff_mode = RwSignal::new(false);
     let cases = cases.clone();
     let key = modal.session.key.clone();
-    // One playback per case; switching cases resets it (a fresh graph = a fresh animation).
+    // One playback, restarted by the case strip — a fresh graph is a fresh animation.
     let step_state = RwSignal::new(State::initial(
         i64::try_from(cases.cases.first().map_or(1, |g| g.steps.len())).unwrap_or(1),
     ));
-    Effect::new(move |prev: Option<usize>| {
-        let idx = case_idx.get();
-        if prev.is_some_and(|p| p != idx) {
-            // count is corrected below when the graph renders
-            step_state.set(State::initial(1));
-        }
-        idx
-    });
-
     let keys_key = modal.session.key.clone();
-    player::wire_keys(step_state, zoom, diff_mode, move || {
-        modal_store.open(session::obtain_fresh(live.fresh_key(&keys_key)));
-    });
+    player::wire_keys(
+        move || step_state,
+        zoom,
+        diff_mode,
+        move || {
+            modal_store.open(session::obtain_fresh(live.fresh_key(&keys_key)));
+        },
+    );
 
     let host_cases = cases.clone();
     let pane_cases = cases.clone();
@@ -244,7 +241,7 @@ fn ready(
     let stops = player::diff_stops(cases.clone(), case_idx, diff_mode);
     view! {
         <div class="viz-modal__ready">
-            {player::case_strip(&cases, case_idx)}
+            {player::case_strip(&cases, case_idx, step_state)}
             <div class="viz-modal__layout">
                 <div class="viz-modal__canvas-col">
                     {player::controls(zoom, diff_mode)}
@@ -283,6 +280,7 @@ fn ready(
                 </div>
             </div>
             {ended_badly}
+            {cut_short}
             {output_panel(&program_out, modal.session.key.clone(), modal_store, live)}
         </div>
     }

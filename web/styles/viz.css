@@ -187,6 +187,11 @@
                  padding: 3px 9px; cursor: pointer; }
 .viz-error__go:hover { color: var(--brand); background: var(--bg-hover); }
 
+/* A trace that stops before its program did. A fact about the picture and not a fault in the code,
+   so it takes none of the error card's red. */
+.viz-cut { margin: 0; border-left: 2px solid hsl(var(--primary) / 0.5); padding: 2px 0 2px 10px;
+           font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+
 /* ── the debugger's two arrows (monaco decorations, painted by the viz hosts) ──
    Two lines, two meanings, and the reader has to be able to tell them apart at a glance:
    GREEN for the line that just executed, the brand red for the line about to. The arrow lives in
@@ -575,6 +580,10 @@
 .viz-mem__frame--active .viz-mem__box { stroke: hsl(var(--primary)); stroke-width: 1.6; }
 .viz-mem__frame--active .viz-mem__head { fill: hsl(var(--primary) / 0.14); }
 .viz-mem__frame--active .viz-mem__title { fill: hsl(var(--primary)); }
+
+/* Static fields hold variables like a frame does, but nothing called them: a dashed edge says the
+   box is not one more step of the call stack above which it sits. */
+.viz-mem__frame--static .viz-mem__box { stroke-dasharray: 4 3; }
 
 .viz-mem__rowbg { fill: transparent; }
 .viz-mem__name { fill: hsl(var(--muted-foreground)); }

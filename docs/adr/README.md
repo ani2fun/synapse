@@ -19,6 +19,7 @@ ADR superseding it, never by silent edits.
 | [RS012](rs012-lesson-local-assets.md) | A lesson's widgets live beside it, in `_assets/`, gated like the book | accepted |
 | [RS013](rs013-lesson-local-images.md) | A lesson's images live beside it, in `_assets/`, gated like the book | accepted |
 | [RS014](rs014-readiness-without-the-database.md) | Readiness does not depend on the database | accepted |
+| [RS015](rs015-java-tracing-by-bytecode.md) | Java is traced by weaving bytecode, not by rewriting source | accepted |
 
 For current behaviour, read the code and its tests — ADRs record the reasoning behind the shape,
 not a reference manual. Operational architecture (deployment, the scaling ladder) lives in

@@ -77,6 +77,8 @@ fn frame(f: &Frame) -> AnyView {
     let r = f.rect;
     let class = if f.is_active {
         "viz-mem__frame viz-mem__frame--active"
+    } else if f.is_static {
+        "viz-mem__frame viz-mem__frame--static"
     } else {
         "viz-mem__frame"
     };
@@ -140,16 +142,19 @@ fn object(o: &Object) -> AnyView {
     let kind = match o.kind {
         ObjKind::Function => " viz-mem__obj--function",
         ObjKind::Class => " viz-mem__obj--class",
-        ObjKind::List | ObjKind::Tuple | ObjKind::Dict | ObjKind::Instance => "",
+        ObjKind::List | ObjKind::Tuple | ObjKind::Set | ObjKind::Dict | ObjKind::Instance => "",
     };
     let fresh = if o.is_new { " viz-mem__obj--new" } else { "" };
     let class = format!("viz-mem__obj{kind}{fresh}");
     let body: Vec<AnyView> = match (o.kind, o.cell_w) {
-        (ObjKind::List | ObjKind::Tuple, Some(cell)) => o
+        (kind @ (ObjKind::List | ObjKind::Tuple | ObjKind::Set), Some(cell)) => o
             .rows
             .iter()
             .enumerate()
-            .map(|(i, slot)| cell_view(slot, r.cell_x(i, cell), r.y + HEAD_H, cell, i))
+            .map(|(i, slot)| {
+                let index = (kind != ObjKind::Set).then_some(i);
+                cell_view(slot, r.cell_x(i, cell), r.y + HEAD_H, cell, index)
+            })
             .collect(),
         _ => o
             .rows
@@ -170,7 +175,8 @@ fn object(o: &Object) -> AnyView {
 
 /// One array cell: the value boxed, its INDEX under it — the same rail the array renderer draws,
 /// because an index is how a list is addressed and a strip without one is just a row of numbers.
-fn cell_view(slot: &Slot, x: f64, y: f64, w: f64, index: usize) -> AnyView {
+/// `None` for a set, which is exactly that.
+fn cell_view(slot: &Slot, x: f64, y: f64, w: f64, index: Option<usize>) -> AnyView {
     let class = if slot.changed {
         "viz-mem__cell viz-mem__cell--changed"
     } else {
@@ -185,9 +191,11 @@ fn cell_view(slot: &Slot, x: f64, y: f64, w: f64, index: usize) -> AnyView {
         <g class=class>
             <rect class="viz-mem__cellbox" x=x y=y width=w height=ROW_H></rect>
             <text class="viz-mem__cellv" x=x + w / 2.0 y=y + ROW_BASELINE text-anchor="middle">{text}</text>
-            <text class="viz-mem__cellidx" x=x + w / 2.0 y=y + INDEX_BASELINE text-anchor="middle">
-                {index.to_string()}
-            </text>
+            {index.map(|i| view! {
+                <text class="viz-mem__cellidx" x=x + w / 2.0 y=y + INDEX_BASELINE text-anchor="middle">
+                    {i.to_string()}
+                </text>
+            })}
         </g>
     }
     .into_any()

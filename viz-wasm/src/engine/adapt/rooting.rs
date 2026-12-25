@@ -1,7 +1,7 @@
 //! Stage 3: which heap object is the structure's root.
 //! Deliberately two-pass (NOT one orElse chain — the pass structure is semantic): the hint
-//! resolves as a dotted path, else a local, else an instance attribute; failing all,
-//! auto-detect. Plus the shared per-step queries and `step_root_for` — the per-step
+//! resolves as a dotted path, else a local, else a static field, else an instance attribute;
+//! with no hint, auto-detect. Plus the shared per-step queries and `step_root_for` — the per-step
 //! re-resolution with the one-directional guard that keeps a segment together through
 //! rotations.
 
@@ -30,7 +30,18 @@ pub fn resolve(steps: Vec<HeapStep>, root_hint: Option<&str>, layout_hint: &str)
     RootedSegment { steps, root_id }
 }
 
-// ── segment-level resolution: a NAMED root, dotted → local → attr; else auto-detect ──
+/// The object a static field called `name` holds. A reader names one the way their source does:
+/// by its field (`head`), or by its class as well (`Main.head`).
+fn static_ref(step: &HeapStep, name: &str) -> Option<String> {
+    step.statics.iter().find_map(|(qualified, v)| match v {
+        HeapValue::Ref(id) if qualified == name || qualified.rsplit('.').next() == Some(name) => {
+            Some(id.clone())
+        }
+        _ => None,
+    })
+}
+
+// ── segment-level resolution: a NAMED root, dotted → local → static → attr; else auto-detect ──
 /// A root someone NAMED is a claim about the program, and the only two honest answers to it are
 /// the object it names and none at all. Falling through to auto-detect draws a DIFFERENT object
 /// under the name they typed — the reader asked "show me `arr`" and is shown something else,
@@ -43,16 +54,15 @@ pub fn resolve(steps: Vec<HeapStep>, root_hint: Option<&str>, layout_hint: &str)
 pub fn resolve_root_id(steps: &[HeapStep], root_hint: Option<&str>, layout_hint: &str) -> Option<String> {
     match root_hint.map(str::trim).filter(|hint| !hint.is_empty()) {
         Some(hint) if hint.contains('.') => resolve_dotted(steps, hint),
-        Some(hint) => resolve_local(steps, hint).or_else(|| resolve_attr(steps, hint)),
+        Some(hint) => resolve_local(steps, hint)
+            .or_else(|| steps.iter().find_map(|step| static_ref(step, hint)))
+            .or_else(|| resolve_attr(steps, hint)),
         None => auto_detect_root(steps, layout_hint),
     }
 }
 
 fn resolve_local(steps: &[HeapStep], name: &str) -> Option<String> {
-    steps.iter().flat_map(head_locals).find_map(|(n, v)| match v {
-        HeapValue::Ref(id) if n == name => Some(id.clone()),
-        _ => None,
-    })
+    steps.iter().find_map(|step| local_ref(step, name))
 }
 
 fn resolve_attr(steps: &[HeapStep], name: &str) -> Option<String> {
@@ -72,17 +82,25 @@ fn resolve_attr(steps: &[HeapStep], name: &str) -> Option<String> {
 }
 
 fn resolve_dotted(steps: &[HeapStep], path: &str) -> Option<String> {
+    steps.iter().find_map(|step| dotted_in_step(step, path))
+}
+
+/// `list.head` is a local or a static and then its fields; `Main.head` is one static field, named
+/// in full.
+fn dotted_in_step(step: &HeapStep, path: &str) -> Option<String> {
     let mut parts = path.split('.');
     let head = parts.next()?;
     let rest: Vec<&str> = parts.collect();
-    steps.iter().find_map(|step| {
-        head_locals(step)
-            .iter()
-            .find_map(|(n, v)| match v {
-                HeapValue::Ref(id) if n == head => Some(id.clone()),
-                _ => None,
-            })
-            .and_then(|id| follow_fields(&id, &rest, &step.heap))
+    local_ref(step, head)
+        .or_else(|| static_ref(step, head))
+        .and_then(|id| follow_fields(&id, &rest, &step.heap))
+        .or_else(|| static_ref(step, path))
+}
+
+fn local_ref(step: &HeapStep, name: &str) -> Option<String> {
+    head_locals(step).iter().find_map(|(n, v)| match v {
+        HeapValue::Ref(id) if n == name => Some(id.clone()),
+        _ => None,
     })
 }
 
@@ -104,14 +122,12 @@ fn follow_fields(id: &str, fields: &[&str], heap: &BTreeMap<String, HeapObject>)
 
 fn auto_detect_root(steps: &[HeapStep], layout_hint: &str) -> Option<String> {
     let array_root = if layout_hint.to_lowercase().contains("array") {
-        steps.iter().find_map(|s| {
-            head_locals(s).iter().find_map(|(_, v)| match v {
-                HeapValue::Ref(id) if matches!(s.heap.get(id), Some(HeapObject::Arr { .. })) => {
-                    Some(id.clone())
-                }
-                _ => None,
-            })
-        })
+        // A local first, over the whole run, and only then a static: what a method was handed is
+        // likelier to be its subject than what sits in a field.
+        steps
+            .iter()
+            .find_map(|s| first_array(s, head_locals(s)))
+            .or_else(|| steps.iter().find_map(|s| first_array(s, &s.statics)))
     } else {
         None
     };
@@ -152,28 +168,22 @@ fn auto_detect_root(steps: &[HeapStep], layout_hint: &str) -> Option<String> {
     })
 }
 
+fn first_array(step: &HeapStep, named: &[(String, HeapValue)]) -> Option<String> {
+    named.iter().find_map(|(_, v)| match v {
+        HeapValue::Ref(id) if matches!(step.heap.get(id), Some(HeapObject::Arr { .. })) => Some(id.clone()),
+        _ => None,
+    })
+}
+
 // ── per-step queries ──
 /// The root id in a single step (segmentation boundaries + per-step re-resolution).
 #[must_use]
 pub fn root_id_in_step(step: &HeapStep, hint: &str) -> Option<String> {
     if hint.contains('.') {
-        let mut parts = hint.split('.');
-        let head = parts.next()?;
-        let rest: Vec<&str> = parts.collect();
-        head_locals(step)
-            .iter()
-            .find_map(|(n, v)| match v {
-                HeapValue::Ref(id) if n == head => Some(id.clone()),
-                _ => None,
-            })
-            .and_then(|id| follow_fields(&id, &rest, &step.heap))
+        dotted_in_step(step, hint)
     } else {
-        head_locals(step)
-            .iter()
-            .find_map(|(n, v)| match v {
-                HeapValue::Ref(id) if n == hint => Some(id.clone()),
-                _ => None,
-            })
+        local_ref(step, hint)
+            .or_else(|| static_ref(step, hint))
             .or_else(|| {
                 step.heap.values().find_map(|o| match o {
                     HeapObject::Instance { fields, .. } => fields.iter().find_map(|(f, v)| match v {

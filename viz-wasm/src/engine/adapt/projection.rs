@@ -12,7 +12,7 @@ use crate::engine::adapt::rooting::{self, RootedSegment};
 use crate::engine::adapt::snapshot::HeapSnapshot;
 use crate::engine::adapt::vocab;
 use crate::engine::graph::{NodeId, VizCursor, VizEdge, VizField, VizFrame, VizLocal, VizNode};
-use crate::engine::trace::{HeapObject, HeapScalar, HeapStep, HeapValue};
+use crate::engine::trace::{HeapObject, HeapScalar, HeapStep, HeapValue, Lang};
 
 /// A drawable node before diffing, carrying its owning heap id STRUCTURALLY — no id parsing,
 /// by design.
@@ -23,9 +23,11 @@ pub struct ProjectedNode {
 }
 
 /// One step projected to drawable form — pre-diff.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProjectedStep {
     pub line: i32,
+    /// The trace step it was made from — `VizStep::trace_step`.
+    pub trace_step: usize,
     pub event: crate::engine::trace::TraceEvent,
     pub nodes: Vec<ProjectedNode>,
     pub edges: Vec<VizEdge>,
@@ -35,7 +37,12 @@ pub struct ProjectedStep {
 }
 
 #[must_use]
-pub fn project(rooted: &RootedSegment, root_hint: Option<&str>, layout_hint: &str) -> Vec<ProjectedStep> {
+pub fn project(
+    rooted: &RootedSegment,
+    root_hint: Option<&str>,
+    layout_hint: &str,
+    lang: Lang,
+) -> Vec<ProjectedStep> {
     let layout_override = vocab::is_known_layout_kind(layout_hint).then(|| layout_hint.to_owned());
     match &rooted.root_id {
         None => rooted
@@ -43,18 +50,19 @@ pub fn project(rooted: &RootedSegment, root_hint: Option<&str>, layout_hint: &st
             .iter()
             .map(|s| ProjectedStep {
                 line: s.line,
+                trace_step: s.at,
                 event: s.event,
                 nodes: Vec::new(),
                 edges: Vec::new(),
                 cursor: Vec::new(),
-                frames: build_frames(s),
+                frames: build_frames(s, lang),
                 structure_type: None,
             })
             .collect(),
         Some(root_id) => rooted
             .steps
             .iter()
-            .map(|step| build_step(step, root_id, root_hint, layout_override.as_deref()))
+            .map(|step| build_step(step, root_id, root_hint, layout_override.as_deref(), lang))
             .collect(),
     }
 }
@@ -64,6 +72,7 @@ fn build_step(
     root_id: &str,
     root_hint: Option<&str>,
     layout_override: Option<&str>,
+    lang: Lang,
 ) -> ProjectedStep {
     let heap = &step.heap;
     let snap = HeapSnapshot::new(heap);
@@ -116,9 +125,10 @@ fn build_step(
         .collect();
     ProjectedStep {
         line: step.line,
+        trace_step: step.at,
         event: step.event,
         cursor: cursors::cursors(step, &step_root, &node_ids),
-        frames: build_frames(step),
+        frames: build_frames(step, lang),
         nodes,
         edges,
         structure_type: None,
@@ -156,7 +166,7 @@ fn nodes_of(id: &str, obj: &HeapObject, heap: &BTreeMap<String, HeapObject>) -> 
                 owner: id.to_owned(),
             })
             .collect(),
-        HeapObject::Dict { entries } => entries
+        HeapObject::Dict { entries, .. } => entries
             .iter()
             .map(|(k, v)| ProjectedNode {
                 node: VizNode {
@@ -179,7 +189,7 @@ fn node_ids_of(id: &str, heap: &BTreeMap<String, HeapObject>) -> Vec<String> {
     match heap.get(id) {
         Some(HeapObject::Instance { .. }) => vec![id.to_owned()],
         Some(HeapObject::Arr { items, .. }) => (0..items.len()).map(|i| format!("{id}#{i}")).collect(),
-        Some(HeapObject::Dict { entries }) => entries
+        Some(HeapObject::Dict { entries, .. }) => entries
             .iter()
             .map(|(k, _)| format!("{id}#{}", key_id(k)))
             .collect(),
@@ -244,7 +254,8 @@ pub(crate) fn scalar_label(s: &HeapScalar) -> String {
         HeapScalar::I(v) => v.to_string(),
         HeapScalar::D(v) => scala_double_label(*v),
         HeapScalar::B(v) => v.to_string(),
-        HeapScalar::S(v) => v.clone(),
+        HeapScalar::S(v) | HeapScalar::W(v) => v.clone(),
+        HeapScalar::C(v) => v.to_string(),
         HeapScalar::Null => "null".to_owned(),
     }
 }
@@ -308,7 +319,7 @@ fn edges_of(
                 HeapValue::Scalar(_) => Vec::new(),
             })
             .collect(),
-        HeapObject::Dict { entries } => entries
+        HeapObject::Dict { entries, .. } => entries
             .iter()
             .flat_map(|(k, v)| {
                 let entry_id = format!("{id}#{}", key_id(k));
@@ -380,7 +391,7 @@ fn infer_one_card(card_id: &str, heap: &BTreeMap<String, HeapObject>) -> String 
 // ── frames panel ──
 // Helper/constructor frames and the `self` local are dropped; `is_active` is the innermost
 // surviving frame. Changed-flags are stamped later by StepDiff.
-pub(crate) fn build_frames(step: &HeapStep) -> Vec<VizFrame> {
+pub(crate) fn build_frames(step: &HeapStep, lang: Lang) -> Vec<VizFrame> {
     step.frames
         .iter()
         .filter(|f| !vocab::is_helper_frame(&f.fn_name))
@@ -393,8 +404,8 @@ pub(crate) fn build_frames(step: &HeapStep) -> Vec<VizFrame> {
                 .filter(|(n, _)| n != "self")
                 .map(|(n, v)| VizLocal {
                     name: n.clone(),
-                    type_name: type_label(v, &step.heap),
-                    value: value_display(v, &step.heap),
+                    type_name: type_label(v, &step.heap, lang),
+                    value: value_display(v, &step.heap, lang),
                     changed: false,
                 })
                 .collect(),
@@ -403,21 +414,10 @@ pub(crate) fn build_frames(step: &HeapStep) -> Vec<VizFrame> {
         .collect()
 }
 
-fn type_label(v: &HeapValue, heap: &BTreeMap<String, HeapObject>) -> String {
+fn type_label(v: &HeapValue, heap: &BTreeMap<String, HeapObject>, lang: Lang) -> String {
     match v {
-        HeapValue::Scalar(HeapScalar::I(_)) => "int".to_owned(),
-        HeapValue::Scalar(HeapScalar::D(_)) => "float".to_owned(),
-        HeapValue::Scalar(HeapScalar::B(_)) => "bool".to_owned(),
-        HeapValue::Scalar(HeapScalar::S(_)) => "str".to_owned(),
-        HeapValue::Scalar(HeapScalar::Null) => "None".to_owned(),
-        HeapValue::Ref(id) => match heap.get(id) {
-            Some(HeapObject::Instance { cls, .. }) => cls.clone(),
-            Some(HeapObject::Function { .. }) => "function".to_owned(),
-            Some(HeapObject::Class { name, .. }) => format!("{name} class"),
-            Some(HeapObject::Arr { .. }) => "list".to_owned(),
-            Some(HeapObject::Dict { .. }) => "dict".to_owned(),
-            None => "?".to_owned(),
-        },
+        HeapValue::Scalar(scalar) => lang.type_of(scalar).to_owned(),
+        HeapValue::Ref(id) => heap.get(id).map_or_else(|| "?".to_owned(), HeapObject::type_name),
     }
 }
 
@@ -426,16 +426,23 @@ fn type_label(v: &HeapValue, heap: &BTreeMap<String, HeapObject>) -> String {
 // view CSS ellipsizes whatever still overflows) · a dangling ref → `?`.
 const ARR_PREVIEW_ITEMS: usize = 12;
 
-fn value_display(v: &HeapValue, heap: &BTreeMap<String, HeapObject>) -> String {
+fn value_display(v: &HeapValue, heap: &BTreeMap<String, HeapObject>, lang: Lang) -> String {
     match v {
-        HeapValue::Scalar(s) => scalar_label(s),
+        HeapValue::Scalar(s) => lang.value(s),
         HeapValue::Ref(id) => match heap.get(id) {
             Some(HeapObject::Instance { cls, fields }) => node_view(cls, fields).0,
             Some(code @ (HeapObject::Function { .. } | HeapObject::Class { .. })) => {
                 code.code_title().unwrap_or_default()
             }
             Some(HeapObject::Arr { items, .. }) => {
-                let preview: Vec<String> = items.iter().take(ARR_PREVIEW_ITEMS).map(value_label).collect();
+                let preview: Vec<String> = items
+                    .iter()
+                    .take(ARR_PREVIEW_ITEMS)
+                    .map(|item| match item {
+                        HeapValue::Scalar(s) => lang.value(s),
+                        HeapValue::Ref(_) => vocab::REF_LABEL.to_owned(),
+                    })
+                    .collect();
                 let ellipsis = if items.len() > ARR_PREVIEW_ITEMS {
                     ", …"
                 } else {
@@ -443,7 +450,7 @@ fn value_display(v: &HeapValue, heap: &BTreeMap<String, HeapObject>) -> String {
                 };
                 format!("[{}{ellipsis}]", preview.join(", "))
             }
-            Some(HeapObject::Dict { entries }) => {
+            Some(HeapObject::Dict { entries, .. }) => {
                 if entries.len() == 1 {
                     "{1 entry}".to_owned()
                 } else {

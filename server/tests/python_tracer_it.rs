@@ -171,3 +171,85 @@ async fn the_run_ends_on_the_module_returning_and_prints_the_answer() {
         "the last step is the module's own return"
     );
 }
+
+/// A program of the caller's own: what it printed, and its trace.
+async fn trace_of(source: &str) -> Option<(String, serde_json::Value)> {
+    let runner = tracer::gated()?;
+    let result = runner
+        .run(
+            Language::Python,
+            &tracer::wrap(HARNESS, source),
+            None,
+            Tier::Anonymous,
+        )
+        .await
+        .unwrap();
+    let (out, trace) = tracer::split(&result.stdout);
+    Some((out.to_owned(), trace))
+}
+
+/// Neither a deque nor a set has a `__dict__`, and read like an instance each drew as an empty
+/// box. `inf` and an int past 64 bits are values with a name, not strings and not rounded floats.
+#[tokio::test]
+async fn containers_without_a_dict_show_their_items() {
+    let source = "from collections import deque\nq = deque([1, 2])\nq.append(3)\nseen = {5}\nbest = float(\"inf\")\nbig = 2 ** 70\nhalf = \"\\ud83c\"\nprint(1)\n";
+    let Some((_, trace)) = trace_of(source).await else {
+        return;
+    };
+    let last = trace["steps"].as_array().unwrap().last().unwrap();
+    let locals = &module(last)["locals"];
+    let held = |name: &str| &last["heap"][locals[name]["ref"].as_str().unwrap()];
+    assert_eq!(
+        held("q"),
+        &serde_json::json!({"type": "list", "cls": "deque", "items": [1, 2, 3]})
+    );
+    assert_eq!(
+        held("seen"),
+        &serde_json::json!({"type": "set", "cls": "set", "items": [5]})
+    );
+    assert_eq!(locals["best"], serde_json::json!({"word": "inf"}));
+    assert_eq!(
+        locals["big"],
+        serde_json::json!({"word": "1180591620717411303424"})
+    );
+    assert_eq!(locals["half"], "?");
+    assert_eq!(trace["lang"], "python");
+}
+
+/// `sys.exit()` is how a program ends on purpose; with a message it is reporting a failure. Either
+/// way the frames it unwinds through are not returns the reader wrote.
+#[tokio::test]
+async fn a_clean_exit_is_not_a_crash_and_a_failing_one_says_why() {
+    let source = |argument: &str| format!("import sys\ndef f():\n    sys.exit({argument})\nf()\n");
+    let Some((_, clean)) = trace_of(&source("")).await else {
+        return;
+    };
+    assert_eq!(clean["error"], serde_json::Value::Null);
+    let last = clean["steps"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (&last["line"], &last["event"]),
+        (&serde_json::json!(3), &serde_json::json!("line"))
+    );
+
+    let (_, failing) = trace_of(&source("\"bad input\"")).await.unwrap();
+    assert_eq!(
+        failing["error"],
+        serde_json::json!({"type": "SystemExit", "message": "bad input", "line": 3})
+    );
+}
+
+/// Run on past its step limit, an endless loop spends the whole time limit and the trace is lost
+/// with it. A program of exactly the limit is not cut short.
+#[tokio::test]
+async fn an_endless_loop_stops_at_the_step_limit_with_its_trace() {
+    let Some((_, endless)) = trace_of("i = 0\nwhile True:\n    i += 1\n").await else {
+        return;
+    };
+    assert_eq!(endless["steps"].as_array().unwrap().len(), 600);
+    assert_eq!(endless["truncated"], true);
+
+    let short = "x = 1\n".repeat(599);
+    let (_, exact) = trace_of(&short).await.unwrap();
+    assert_eq!(exact["steps"].as_array().unwrap().len(), 600);
+    assert_eq!(exact["truncated"], false);
+}
