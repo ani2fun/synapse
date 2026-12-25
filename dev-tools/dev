@@ -94,6 +94,9 @@ rm -rf web/node_modules/.vite/deps
 # learn-french is PRIVATE and LOCAL ONLY: commercial course material, and its 21 GB of lesson
 # videos sit in the checkout's _media/ untracked by git. It has no production registration until
 # the videos have object storage.
+#
+# options-trading-guide is LOCAL ONLY for now: finished, but not yet in a repository or registered.
+# Its order is a placeholder until production gives it one.
 SATELLITES='[
   {"id":"system-design-guide","root":"../synapse-content-github/system-design-guide","order":4},
   {"id":"low-level-design-guide","root":"../synapse-content-github/low-level-design-guide","order":3},
@@ -105,6 +108,7 @@ SATELLITES='[
   {"id":"from-bytes-to-backends","root":"../synapse-content-github/from-bytes-to-backends","order":5},
   {"id":"general","root":"../synapse-content-github/general","order":7},
   {"id":"learn-french","root":"../synapse-content-github/learn-french","order":10,"private":true,"readers":["ani2fun","tester","test1"]},
+  {"id":"options-trading-guide","root":"../synapse-content-github/options-trading-guide","order":11},
   {"id":"insight-earned","root":"../synapse-content-github/insight-earned","grouping":"study-notes","order":1,"private":true,"readers":["ani2fun","tester","test1"]}
 ]'
 export SYNAPSE_LOCAL_SOURCES="${SYNAPSE_LOCAL_SOURCES:-$SATELLITES}"
