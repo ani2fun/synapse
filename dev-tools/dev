@@ -47,6 +47,16 @@ if ! (exec 3<>"/dev/tcp/$db_host/$db_port") 2>/dev/null; then
   exit 1
 fi
 
+# ── PREFLIGHT: WEB DEPENDENCIES ──────────────────────────────────────────────
+# Without a local install `npx astro` does not fail: it runs whatever Astro sits in npm's own cache,
+# which then cannot resolve @astrojs/node and reports a broken config instead of a missing install.
+# The binary is the test rather than the directory, because Vite creates a node_modules holding
+# nothing but its cache.
+if [[ ! -x web/node_modules/.bin/astro ]]; then
+  echo "→ web/node_modules is missing — installing from the lockfile"
+  (cd web && npm ci --no-audit --no-fund)
+fi
+
 # The viz wasm bundle (A10): Vite resolves the lazy import on demand, so a missing pkg only
 # explodes the first time a page actually loads viz — build it up front (dev profile, seconds
 # when warm) so the loop never serves that surprise.
@@ -168,4 +178,6 @@ echo "→ api :$api_port up"
 # The server migrates before it binds, so the tables exist by now.
 ./dev-tools/seed-dev-grants
 
-cd web && exec npx astro dev
+# Not `exec`: that replaces this shell, and the EXIT trap that stops the API and d2-render goes with it.
+cd web
+npx astro dev
