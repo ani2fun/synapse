@@ -289,6 +289,29 @@
 .synapse-prose .fence-group__pin--on:hover { color: var(--fence-accent); }
 .synapse-prose .fence-group__pin--on svg { fill: currentColor; fill-opacity: 0.25; }
 
+/* Visualise: Try in Editor's shape in outline, so the pair reads as one primary and one second. It
+   is a link inside prose, so it takes back what a prose link would otherwise give it. The slot is
+   there before the link is, and must not hold a gap open for a reader who never gets one. */
+.synapse-prose .fence-group__viz-slot { display: contents; }
+.synapse-prose a.fence-group__viz {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid hsl(0 0% 100% / 0.18);
+  border-radius: 8px;
+  padding: 6px 11px 6px 10px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--fence-ink);
+}
+.synapse-prose a.fence-group__viz:hover { background: hsl(0 0% 100% / 0.07); border-color: var(--fence-accent); }
+/* Not on a phone: the lab is two panes side by side, and here it would leave the tabs 30px. */
+@media (max-width: 640px) { .synapse-prose a.fence-group__viz { display: none; } }
+
 .synapse-prose .fence-group__try {
   display: inline-flex;
   align-items: center;

@@ -30,9 +30,10 @@ const JUMP_OFFSET_PX = 70.0;
 export interface EditorialPaneProps {
   md: string;
   workbenchRoot: () => HTMLElement | null;
+  sampleInput: string;
 }
 
-export function EditorialPane({ md, workbenchRoot }: EditorialPaneProps) {
+export function EditorialPane({ md, workbenchRoot, sampleInput }: EditorialPaneProps) {
   const doc = useMemo<EditorialDoc>(() => parseEditorial(md), [md]);
   const approachLabels = useMemo(() => doc.approaches.map((a) => a.label), [doc]);
   const [active, setActive] = useState(() => sectionIndex(approachLabels, storageGet(PROBLEM_APPROACH_KEY) ?? ""));
@@ -59,7 +60,7 @@ export function EditorialPane({ md, workbenchRoot }: EditorialPaneProps) {
       )}
       {/* Keyed by approach index: a switch mounts a FRESH scroll container, so it opens at the top
           (no manual scroll reset) and the solutions remount. */}
-      <ApproachBody key={active} approach={approach} preamble={doc.preamble} workbenchRoot={workbenchRoot} />
+      <ApproachBody key={active} approach={approach} preamble={doc.preamble} workbenchRoot={workbenchRoot} sampleInput={sampleInput} />
     </div>
   );
 }
@@ -125,10 +126,12 @@ function ApproachBody({
   approach,
   preamble,
   workbenchRoot,
+  sampleInput,
 }: {
   approach: ApproachDoc;
   preamble: string;
   workbenchRoot: () => HTMLElement | null;
+  sampleInput: string;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [activeSec, setActiveSec] = useState(0);
@@ -167,16 +170,16 @@ function ApproachBody({
     <div class="pwb__pane-scroll synapse-prose pwb-escroll" ref={scrollRef} onScroll={onScroll}>
       {labels.length > 1 && <JumpBar labels={labels} active={activeSec} onJump={jumpTo} />}
       {preamble !== "" && (
-        <MarkdownPane md={preamble} solutions="revealed" forceOpenDetails={true} workbenchRoot={workbenchRoot} />
+        <MarkdownPane md={preamble} solutions="revealed" forceOpenDetails={true} workbenchRoot={workbenchRoot} sampleInput={sampleInput} />
       )}
       {approach.sections.map((section) => {
         if (section.label === "") {
-          return <MarkdownPane md={section.md} solutions="revealed" forceOpenDetails={true} workbenchRoot={workbenchRoot} />;
+          return <MarkdownPane md={section.md} solutions="revealed" forceOpenDetails={true} workbenchRoot={workbenchRoot} sampleInput={sampleInput} />;
         }
         const index = number++;
         const tag = section.kind === "Solution" && solutionTag !== "" ? solutionTag : null;
         return (
-          <SectionBlock index={index} section={section} tag={tag} claims={claims} workbenchRoot={workbenchRoot} />
+          <SectionBlock index={index} section={section} tag={tag} claims={claims} workbenchRoot={workbenchRoot} sampleInput={sampleInput} />
         );
       })}
     </div>
@@ -224,12 +227,14 @@ function SectionBlock({
   tag,
   claims,
   workbenchRoot,
+  sampleInput,
 }: {
   index: number;
   section: SectionDoc;
   tag: string | null;
   claims: [string | null, string | null];
   workbenchRoot: () => HTMLElement | null;
+  sampleInput: string;
 }) {
   let body;
   if (section.kind === "Complexity") {
@@ -239,10 +244,10 @@ function SectionBlock({
       const space = parsed.space ?? (claims[1] != null ? ([claims[1], ""] as [string, string]) : null);
       body = <ComplexityCards time={time} space={space} />;
     } else {
-      body = <MarkdownPane md={section.md} solutions="revealed" forceOpenDetails={true} workbenchRoot={workbenchRoot} />;
+      body = <MarkdownPane md={section.md} solutions="revealed" forceOpenDetails={true} workbenchRoot={workbenchRoot} sampleInput={sampleInput} />;
     }
   } else {
-    body = <MarkdownPane md={section.md} solutions="revealed" forceOpenDetails={true} workbenchRoot={workbenchRoot} />;
+    body = <MarkdownPane md={section.md} solutions="revealed" forceOpenDetails={true} workbenchRoot={workbenchRoot} sampleInput={sampleInput} />;
   }
   return (
     <section class="pwb-esection" data-esec={String(index)}>

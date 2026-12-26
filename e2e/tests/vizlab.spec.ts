@@ -29,3 +29,16 @@ test("a signed-out reader meets the wall, not the lab", async ({ page }) => {
   await expect(page.locator(".monaco-editor")).toHaveCount(0);
   expect(wasm).toEqual([]);
 });
+
+test("a signed-out reader is offered no way into it from a lesson", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/submissions/access")) asked.push(request.url());
+  });
+  await page.goto("/synapse/learn/smoke/intro");
+  // The bar is drawn and the session question is settled, so the button has had its chance.
+  await expect(page.locator(".fence-group__copy").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".account-chip__signin")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".fence-group__viz")).toHaveCount(0);
+  expect(asked).toEqual([]);
+});

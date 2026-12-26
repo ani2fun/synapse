@@ -253,3 +253,26 @@ async fn an_endless_loop_stops_at_the_step_limit_with_its_trace() {
     assert_eq!(exact["steps"].as_array().unwrap().len(), 600);
     assert_eq!(exact["truncated"], false);
 }
+
+/// `# viz: step over …` runs a function whole, everything it calls included, and names a MODULE
+/// function: a method that shares the name is somebody else's. What the function printed and
+/// returned is still there on the next line, and an exception out of one is still reported.
+#[tokio::test]
+async fn a_function_named_to_step_over_runs_without_a_step() {
+    let source = "# viz: step over parse, show\ndef parse(s):\n    def val(t):\n        return int(t)\n    return [val(t) for t in s.split()]\ndef show(v):\n    print(v)\nclass Box:\n    def show(self):\n        return 7\nnums = parse(\"3 4\")\nshow(nums)\nx = Box().show()\nparse(\"no\")\n";
+    let Some((out, trace)) = trace_of(source).await else {
+        return;
+    };
+    let steps = trace["steps"].as_array().unwrap();
+    let lines: Vec<i64> = steps.iter().map(|s| s["line"].as_i64().unwrap()).collect();
+    assert_eq!(
+        lines,
+        [2, 6, 8, 11, 12, 13, 9, 10, 10, 14],
+        "the module's lines and the method, never lines 3 to 7"
+    );
+    assert_eq!(out, "[3, 4]\n\n");
+    let nums = module(&steps[5])["locals"]["nums"]["ref"].as_str().unwrap();
+    assert_eq!(steps[5]["heap"][nums]["items"], serde_json::json!([3, 4]));
+    assert_eq!(trace["error"]["type"], "ValueError");
+    assert_eq!(trace["error"]["line"], 14);
+}

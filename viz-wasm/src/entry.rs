@@ -22,7 +22,7 @@ use crate::console::VizConsole;
 use crate::engine::d2;
 use crate::engine::vocabulary::VizStructure;
 use crate::modal::{VisualiseModal, VizModalStore};
-use crate::panel::{Cursor, VizPanel, VizPanelStore};
+use crate::panel::{Cursor, Lens, VizPanel, VizPanelStore};
 use crate::{blocks, session};
 
 thread_local! {
@@ -226,6 +226,15 @@ pub fn viz_panel_trace(language: &str, source: &str, viz_hint: &str, stdin: &str
     store.resume_at.set(None);
     store.show(session::obtain(key));
     true
+}
+
+/// Turn the panel to FRAMES & OBJECTS. The page calls this for a program that arrived by link: it
+/// comes with no structure named, and this is the lens that needs none, where the structure lens
+/// would draw a guess.
+#[wasm_bindgen]
+pub fn viz_panel_look_at_memory() {
+    console_error_panic_hook::set_once();
+    panel_store().look_through(Lens::Memory);
 }
 
 /// Take the trace off both surfaces. The page calls this when the code it traced is EDITED: a trace

@@ -15,6 +15,7 @@
 import { render, h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
+import { sampleInput } from "../../lib/execution/blocks";
 import type { PracticeSpec } from "../../lib/execution/practice";
 import { Workbench } from "../workbench/Workbench";
 import { MarkdownPane } from "./panes";
@@ -128,7 +129,7 @@ export function PracticeProblem({ spec, title, lessonPath }: { spec: PracticeSpe
           </div>
           <div class="pwb__pane-scroll">
             <div class={`pwb__pane${tab !== 0 ? " hidden" : ""}`}>
-              <MarkdownPane md={spec.problemMd} solutions="none" forceOpenDetails={false} workbenchRoot={workbenchRoot} />
+              <MarkdownPane md={spec.problemMd} solutions="none" forceOpenDetails={false} workbenchRoot={workbenchRoot} sampleInput="" />
             </div>
             {/* Lazy: each editorial approach (and its Monaco solution viewers) mounts on first open,
                 then only toggles visibility. */}
@@ -140,6 +141,7 @@ export function PracticeProblem({ spec, title, lessonPath }: { spec: PracticeSpe
                     solutions="revealed"
                     forceOpenDetails={false}
                     workbenchRoot={workbenchRoot}
+                    sampleInput={sampleInput(spec.spec)}
                   />
                 </div>
               ) : null,

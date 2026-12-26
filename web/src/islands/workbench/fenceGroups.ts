@@ -5,7 +5,8 @@
  * Language tabs when adjacent plain fences differ, a lone ▶ pill otherwise; copy + "Try in
  * Editor" on the right. Try in Editor follows the SELECTED tab and only appears when the sandbox
  * speaks that language (`runnableFence`, shared with the language preference) — prose fences
- * (bash, json, yaml) still get the bar and the copy button, just not this one.
+ * (bash, json, yaml) still get the bar and the copy button, just not this one. "Visualise" sits
+ * before it and follows the tab the same way; when it shows is its own business (`VizLink`).
  *
  * A group opens on the reader's PINNED language when it has one (`lib/execution/pinnedLanguage`),
  * and a pin beside Copy sets it. Pinning switches every group on the page that offers the
@@ -39,6 +40,8 @@ function collectPanes(group: Element): Pane[] {
 }
 
 /** Display name for the tab — mirrors logic::display_lang's title-casing of known aliases. */
+import { h, render } from "preact";
+
 import { PIN_PATHS } from "../../lib/catalog/problemFrame";
 import { displayLang } from "../../lib/execution/blocks";
 import { preferredIndex, runnableFence } from "../../lib/execution/language";
@@ -46,6 +49,7 @@ import { isPinned, pinLanguage, pinnedLanguage } from "../../lib/execution/pinne
 import * as log from "../../lib/log";
 import { openCodebench } from "../widgets/Codebench";
 import { LANGUAGE_PINNED, type LanguagePinned } from "./contracts";
+import { VizLink } from "./VizLink";
 
 function mountBar(group: Element): void {
   const bar = group.querySelector("div.fence-group__bar");
@@ -71,6 +75,13 @@ function mountBar(group: Element): void {
     }, 1400);
   });
   actions.appendChild(copy);
+
+  const viz = document.createElement("span");
+  viz.className = "fence-group__viz-slot";
+  actions.appendChild(viz);
+  const programs = panes.map(({ language, code }) => ({ language, source: code }));
+  const syncViz = () =>
+    render(h(VizLink, { class: "fence-group__viz", programs, active, stdin: "" }), viz);
 
   const tryBtn = document.createElement("button");
   tryBtn.className = "fence-group__try";
@@ -123,6 +134,7 @@ function mountBar(group: Element): void {
       el.classList.toggle("fence-group__tab--active", i === active);
     syncTry();
     syncPin();
+    syncViz();
   };
 
   if (panes.length > 1) {

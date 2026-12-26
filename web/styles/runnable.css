@@ -41,6 +41,10 @@
   cursor: pointer;
 }
 .wb__ghost:hover { border-color: hsl(var(--primary)); color: hsl(var(--primary)); }
+/* The solution viewer's Visualise: a ghost button that is a link, sitting inside prose. */
+a.wb__ghost.wb__viz { display: inline-flex; align-items: center; gap: 0.35rem; text-decoration: none; color: hsl(var(--muted-foreground)); }
+a.wb__ghost.wb__viz:hover { color: hsl(var(--primary)); }
+@media (max-width: 640px) { a.wb__ghost.wb__viz { display: none; } }
 .wb__ghost--live { background: hsl(var(--primary) / 0.15); border-color: hsl(var(--primary)); color: hsl(var(--primary)); }
 
 /* Instant tooltip (oracle: native title is too slow + hidden on disabled controls).

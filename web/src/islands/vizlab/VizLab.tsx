@@ -26,6 +26,11 @@
  *
  * Everything stays in the tab. The buffer, the stdin and the structure choice autosave to
  * localStorage; nothing here is published anywhere.
+ *
+ * OPENED BY A LINK (`link.ts` — a lesson's "Visualise"), the page holds a program that is not the
+ * reader's draft, so nothing of it is saved over theirs. The link's own fragment is the draft
+ * instead: an edit is written back into the address, a reload keeps it, and plain `/viz` still
+ * opens on whatever the reader left there.
  */
 import { h, render } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -43,12 +48,15 @@ import {
   get as storageGet,
   set as storageSet,
 } from "../../lib/storage";
+import { SHARE_PREFIX } from "../codelab/share";
 import { LabGate } from "../labshell/LabGate";
 import { LabSplit, useLabSplitter } from "../labshell/splitter";
 import { ensureViz } from "../viz";
 import { CODE_CHANGED, VIZ_READY } from "../workbench/contracts";
 import type { CodeSnapshot } from "../workbench/contracts";
 import { Workbench } from "../workbench/Workbench";
+import { claimTrace, decodeLink, encodeLink } from "./link";
+import type { LinkedPrograms } from "./link";
 import { composeHint, paramsFromUrl, splitHint } from "./params";
 import { LANGUAGES, READS_A_LINE, STARTER_HINT, STARTERS } from "./starters";
 
@@ -85,7 +93,14 @@ function fenceFor(source: string, walkthrough: boolean): string {
 // THE PAGE
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function VizLab() {
+interface VizLabProps {
+  /** What the address carried, decoded. Null on an ordinary visit. */
+  linked: LinkedPrograms | null;
+  /** The address carried a link with nothing in it to open, so the reader should be told. */
+  unusable: boolean;
+}
+
+export function VizLab({ linked, unusable }: VizLabProps) {
   // Read once: the page is opened on a structure or it is not, and navigating changes neither.
   const opened = useMemo(() => paramsFromUrl(window.location.search), []);
   const remembered = useMemo(() => splitHint(storageGet(VIZ_LAB_HINT_KEY) ?? ""), []);
@@ -94,8 +109,9 @@ export function VizLab() {
   const [structure, setStructure] = useState(
     opened.structure ?? remembered.structure ?? seed.structure ?? "array",
   );
-  const [root, setRoot] = useState(opened.root ?? remembered.root ?? seed.root ?? "");
-  const [stdin, setStdin] = useState(() => storageGet(VIZ_LAB_STDIN_KEY) ?? "");
+  // The remembered root names a variable of the reader's own program, not of a linked one.
+  const [root, setRoot] = useState(opened.root ?? (linked ? "" : (remembered.root ?? seed.root ?? "")));
+  const [stdin, setStdin] = useState(() => linked?.stdin ?? storageGet(VIZ_LAB_STDIN_KEY) ?? "");
   /** The vocabulary the crate can draw. Empty until the wasm lands — the picker says so. */
   const [structures, setStructures] = useState<string[]>([]);
 
@@ -140,18 +156,25 @@ export function VizLab() {
     toastTimer.current = setTimeout(() => setToast(null), 2400);
   }, []);
 
-  const variants = useMemo<Variant[]>(
-    () =>
+  const variants = useMemo<Variant[]>(() => {
+    const programs =
+      linked?.programs ??
       LANGUAGES.map((language) => ({
         language,
         source: storageGet(draftKeyFor(language)) ?? STARTERS[language] ?? "",
-        // No hint: the STRUCTURE lives in the left pane here, and a hint would grow the
-        // workbench a Visualise button that opens the modal over this very page.
-        viz: null,
-        harness: null,
-      })),
-    [],
-  );
+      }));
+    // No hint: the STRUCTURE lives in the left pane here, and a hint would grow the workbench a
+    // Visualise button that opens the modal over this very page.
+    return programs.map((program) => ({ ...program, viz: null, harness: null }));
+  }, []);
+
+  /** A linked visit's programs as they now read, the one on screen first — what the address holds. */
+  const programs = useRef(linked?.programs ?? []);
+  const keepInLink = useCallback(() => {
+    void encodeLink({ programs: programs.current, stdin: stdinRef.current }).then((hash) =>
+      history.replaceState(null, "", hash),
+    );
+  }, []);
 
   const readStdin = useCallback(() => stdinRef.current, []);
 
@@ -175,8 +198,12 @@ export function VizLab() {
       // this page, and a render-driven save would wait for some unrelated state to change. The
       // snapshot carries its language, so a language switch saves under the right key.
       if (draftTimer.current != null) clearTimeout(draftTimer.current);
+      if (linked) {
+        const others = programs.current.filter((program) => program.language !== snapshot.language);
+        programs.current = [snapshot, ...others];
+      }
       draftTimer.current = setTimeout(
-        () => storageSet(draftKeyFor(snapshot.language), snapshot.source),
+        () => (linked ? keepInLink() : storageSet(draftKeyFor(snapshot.language), snapshot.source)),
         DRAFT_DEBOUNCE_MS,
       );
       // An edit ends the last run: its question and its trace both describe code that is gone.
@@ -200,6 +227,7 @@ export function VizLab() {
         practice: true,
         fill: true,
         editable: true,
+        openOn: linked ? 0 : undefined,
         stdin: readStdin,
         onEditor: (handle) => {
           editor.current = handle;
@@ -255,10 +283,13 @@ export function VizLab() {
 
   // ── the drafts (the buffer's is written by `onCode`, above) ──
   useEffect(() => {
-    storageSet(VIZ_LAB_HINT_KEY, composeHint(structure, root));
+    if (!linked) storageSet(VIZ_LAB_HINT_KEY, composeHint(structure, root));
   }, [structure, root]);
   useEffect(() => {
-    const timer = setTimeout(() => storageSet(VIZ_LAB_STDIN_KEY, stdin), DRAFT_DEBOUNCE_MS);
+    const timer = setTimeout(
+      () => (linked ? keepInLink() : storageSet(VIZ_LAB_STDIN_KEY, stdin)),
+      DRAFT_DEBOUNCE_MS,
+    );
     return () => clearTimeout(timer);
   }, [stdin]);
 
@@ -342,6 +373,20 @@ export function VizLab() {
 
   const ready = structures.length > 0;
 
+  // ── a linked program, once the visualiser is up ──
+  // It names no structure, so it opens on the lens that needs none. It runs by itself only when
+  // this browser's own "Visualise" button opened it; any other link waits for Trace.
+  const traceOnOpen = useMemo(() => linked != null && claimTrace(window.location.hash), []);
+  useEffect(() => {
+    if (!ready || !linked) return;
+    if (opened.structure == null) window.__synapseVizPanel?.lookAtMemory();
+    log.info(`viz lab: opened a linked program${traceOnOpen ? " — tracing it" : ""}`);
+    if (traceOnOpen) trace();
+  }, [ready]);
+  useEffect(() => {
+    if (unusable) say("This link holds no program the lab can trace.");
+  }, []);
+
   // ── the canvas's own verbs ──
   // Trace fills the canvas and the export copies what it drew, so they sit in the canvas header
   // beside the structure and root they read — and land on the same band as the editor's Run,
@@ -395,8 +440,9 @@ export function VizLab() {
           <span class="pane-hd__eyebrow">Visualisation lab</span>
           <h1 class="vlab__title">Watch your code run</h1>
           <p class="vlab__lede">
-            We run it for real and capture the structure after every line — an actual run, not a
-            simulation.
+            {linked
+              ? "This program came from a link. Your edits stay in this tab’s address, and your own draft in the lab is untouched."
+              : "We run it for real and capture the structure after every line — an actual run, not a simulation."}
           </p>
         </div>
       </header>
@@ -504,15 +550,24 @@ export function VizLab() {
   );
 }
 
-const host = document.querySelector<HTMLElement>("[data-vizlab-root]");
-if (host != null) {
+async function mountLab(host: HTMLElement): Promise<void> {
+  const hash = window.location.hash;
+  const linked = await decodeLink(hash);
   render(
     h(LabGate, {
       title: "The visualisation lab",
       blurb: "Trace a program and watch its data structures change, step by step.",
-      children: h(VizLab, {}),
+      children: h(VizLab, { linked, unusable: linked == null && hash.startsWith(SHARE_PREFIX) }),
     }),
     host,
   );
   log.info("viz lab mounted");
+}
+
+const host = document.querySelector<HTMLElement>("[data-vizlab-root]");
+if (host != null) {
+  void mountLab(host);
+  // A link pasted over an open lab changes only the fragment, which loads nothing by itself. The
+  // page's own write-back does not come through here: `replaceState` fires no event.
+  window.addEventListener("hashchange", () => window.location.reload());
 }

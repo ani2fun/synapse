@@ -14,6 +14,10 @@
 // carries what the frame hands back. Budgets keep a teaching-size run bounded: MAX_STEPS steps,
 // MAX_OBJECTS objects a step, MAX_PAYLOAD characters of trace, WATCHDOG_MS of wall clock. Reaching
 // one ends the program there, so an endless loop still has a story to step through.
+//
+// A `// viz: step over Main.parse, Main.show` line names methods that run whole, with everything
+// they call, and leave no step: a problem's solution carries a driver that reads its arguments, and
+// stepping through that spends the budget before the solution's first line.
 import java.io.*;
 import java.lang.classfile.*;
 import java.lang.classfile.instruction.*;
@@ -44,12 +48,13 @@ public class Main {
             if (Tracer.ignoring()) return;
             Weave.Method m = Weave.methods.get(method);
             Statics.ready(m.owner());
+            if (Tracer.stepsOver(m)) return;
             Tracer.push(m.name(), m.line(), Weave.sites.get(site), values);
         }
 
         /** The next line is about to run. */
         public static void line(int line, int site, Object[] values) {
-            if (Tracer.ignoring()) return;
+            if (Tracer.ignoring() || Tracer.over > 0) return;
             Tracer.line(line, site, values);
         }
 
@@ -59,23 +64,23 @@ public class Main {
          * what tells them apart is that nothing else ran since this very point was last passed.
          */
         public static void loop(int line, int site, Object[] values) {
-            if (Tracer.ignoring()) return;
+            if (Tracer.ignoring() || Tracer.over > 0) return;
             Tracer.loop(line, site, values);
         }
 
         public static void exit(Object result, int site, Object[] values) {
-            if (Tracer.ignoring()) return;
+            if (Tracer.ignoring() || Tracer.leavesOver()) return;
             Tracer.exit(site, values, true, result);
         }
 
         public static void exitVoid(int site, Object[] values) {
-            if (Tracer.ignoring()) return;
+            if (Tracer.ignoring() || Tracer.leavesOver()) return;
             Tracer.exit(site, values, false, null);
         }
 
         /** A frame left by an exception. No step: the reader wrote no return there. */
         public static void unwind() {
-            if (Tracer.ignoring()) return;
+            if (Tracer.ignoring() || Tracer.leavesOver()) return;
             Tracer.frames.poll();
         }
 
@@ -135,8 +140,27 @@ final class Tracer {
     private static boolean busy = false;
     private static boolean flushed = false;
 
+    /** The methods the source asked to step over, as {@code Class.method}. */
+    private static final Set<String> stepOver = new HashSet<>();
+    /** How many calls deep the program is inside one of them; 0 is ordinary stepping. */
+    static int over = 0;
+
     static boolean ignoring() {
         return busy || Thread.currentThread() != traced;
+    }
+
+    /** Whether this call leaves no step: it is one to step over, or was made inside one. */
+    static boolean stepsOver(Weave.Method method) {
+        if (over == 0 && !stepOver.contains(Weave.owners.get(method.owner()) + "." + method.name())) return false;
+        over++;
+        return true;
+    }
+
+    /** The other end of {@link #stepsOver}: every such call is left once, by return or by exception. */
+    static boolean leavesOver() {
+        if (over == 0) return false;
+        over--;
+        return true;
     }
 
     static void run() {
@@ -145,6 +169,9 @@ final class Tracer {
         Runtime.getRuntime().addShutdownHook(new Thread(Tracer::flush));
         try {
             String source = new String(Base64.getDecoder().decode(USER_SOURCE_B64), StandardCharsets.UTF_8);
+            java.util.regex.Pattern.compile("(?m)^[ \\t]*//[ \\t]*viz: step over (.+)$").matcher(source).results()
+                .flatMap(found -> Arrays.stream(found.group(1).split(",")))
+                .forEach(name -> stepOver.add(name.trim()));
             Program program = Program.compile(source);
             java.lang.reflect.Method entry = program.entry();
             Object receiver = null;

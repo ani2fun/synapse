@@ -466,3 +466,49 @@ public class Runner {
     assert_eq!(trace["error"], Value::Null);
     assert_eq!(out, "rex4 16.0 42 8 105 3\n\n");
 }
+
+/// `// viz: step over …` runs a method whole, everything it calls included, and names it by its
+/// class: a method of another class that shares the name is somebody else's. One that throws is
+/// stepped over too, and the frames below it stay in step.
+#[tokio::test]
+async fn a_method_named_to_step_over_runs_without_a_step() {
+    let Some(runner) = tracer::gated() else { return };
+    let source = "// viz: step over Main.parse, Main.fail
+class Box {
+    int parse() { return 7; }
+}
+class Main {
+    static int parse(String s) {
+        return digit(s) * 2;
+    }
+    static int digit(String s) { return Integer.parseInt(s); }
+    static int fail() { throw new IllegalStateException(); }
+    public static void main(String[] args) {
+        int n = parse(\"4\");
+        try { n += fail(); } catch (IllegalStateException e) { n++; }
+        n += new Box().parse();
+        System.out.println(n);
+    }
+}";
+    let (out, trace) = trace(&runner, source, None).await;
+    assert_eq!(out, "16\n\n");
+    let names: Vec<&str> = steps(&trace)
+        .iter()
+        .map(|s| top(s)["fn"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"digit") && !names.contains(&"fail"), "{names:?}");
+    let inside: Vec<i64> = story(&trace)
+        .iter()
+        .filter(|(line, _)| *line < 11)
+        .map(|(line, _)| *line)
+        .collect();
+    assert!(
+        inside.iter().all(|line| *line == 2 || *line == 3),
+        "only Box's own lines are stepped: {inside:?}"
+    );
+    assert!(inside.contains(&3), "Box.parse is stepped");
+    let last = steps(&trace).last().unwrap();
+    assert_eq!(top(last)["fn"], "main");
+    assert_eq!(top(last)["locals"]["n"], 16);
+    assert_eq!(last["frames"].as_array().unwrap().len(), 1);
+}

@@ -21,12 +21,35 @@ function utf8ToBase64(s: string): string {
   return btoa(binary);
 }
 
+/**
+ * The harness without its comment lines and indentation. `/api/run` refuses a program over 64 KiB
+ * and those are a third of this one, so sending them left a reader's own Java about 4 KB. Its first
+ * line stays: the server knows a traced program by it.
+ *
+ * By LINE, which is enough for a file this repo writes: a comment is dropped when it opens its
+ * line, and one that follows code is kept with it.
+ */
+function slim(source: string): string {
+  const [sentinel, ...lines] = source.split("\n");
+  let inBlock = false;
+  const code = lines.flatMap((line) => {
+    const text = line.trim();
+    const opens = !inBlock && text.startsWith("/*");
+    if (inBlock || opens) {
+      inBlock = !text.includes("*/");
+      return [];
+    }
+    return text === "" || text.startsWith("//") ? [] : [text];
+  });
+  return [sentinel, ...code, ""].join("\n");
+}
+
+const SLIM = slim(harness);
+
 /** The traced program to send to /api/run: the harness with the user Java source embedded. */
 export function wrapJava(source: string): string {
-  // replaceAll, not replace — and HERE it is load-bearing. java-harness.java names the
-  // placeholder twice: once in its header comment and once in the `USER_SOURCE_B64` constant
-  // that actually matters. `replace` would substitute the COMMENT and leave
-  // the constant holding the literal string, so the harness would compile, run, and decode a
-  // placeholder as though it were the user's program. Pinned by tracer.test.ts.
-  return harness.replaceAll(PLACEHOLDER, utf8ToBase64(source));
+  // The header comment names the placeholder too, and `slim` has dropped it: embedded there as
+  // well, the program would be sent twice. `replaceAll` so a second mention in code can never leave
+  // a literal placeholder for the harness to decode. Pinned by tracer.test.ts.
+  return SLIM.replaceAll(PLACEHOLDER, utf8ToBase64(source));
 }

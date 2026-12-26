@@ -35,7 +35,7 @@ import { useEffect, useState } from "preact/hooks";
 import * as log from "../lib/log";
 import { PROBLEM_MODE_KEY, PROBLEM_PANE_KEY, get as storageGet, set as storageSet } from "../lib/storage";
 import { DEFAULT_LEFT_PCT, MAX_LEFT_PCT, MIN_LEFT_PCT, parseLeftPct, serializeLeftPct } from "../lib/catalog/pane";
-import { hideHarness, parseVariants } from "../lib/execution/blocks";
+import { hideHarness, parseVariants, sampleInput } from "../lib/execution/blocks";
 import type { Variant } from "../lib/execution/blocks";
 import type { TestSpec } from "../lib/execution/judge";
 import { Workbench } from "./workbench/Workbench";
@@ -268,7 +268,7 @@ function wireTabs(pwb: HTMLElement, lessonPath: string[], spec: TestSpec | null)
       if (!host) return;
       const md = decodedAttr(host, "data-editorial") ?? "";
       host.replaceChildren();
-      render(h(EditorialPane, { md, workbenchRoot }), host);
+      render(h(EditorialPane, { md, workbenchRoot, sampleInput: sampleInput(spec) }), host);
       log.debug(`editorial stepper mounted (${md.length} chars)`);
     } else if (tab === "coach") {
       const host = pwb.querySelector<HTMLElement>('[data-pane="coach"] .pwb-coach-host');

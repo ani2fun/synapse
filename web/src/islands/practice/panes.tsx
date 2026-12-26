@@ -32,6 +32,7 @@ function decodedAttr(element: Element, name: string): string | null {
 export function mountSolutionBlocks(
   root: ParentNode,
   workbenchRoot: () => HTMLElement | null,
+  sampleInput: string,
 ): HTMLElement[] {
   const hosts: HTMLElement[] = [];
   for (const element of root.querySelectorAll("div.solution-block")) {
@@ -42,7 +43,7 @@ export function mountSolutionBlocks(
     const variants = hideHarness(parsed);
     const host = element as HTMLElement;
     host.replaceChildren();
-    render(h(SolutionViewer, { variants, workbenchRoot }), host);
+    render(h(SolutionViewer, { variants, workbenchRoot, sampleInput }), host);
     hosts.push(host);
   }
   return hosts;
@@ -59,6 +60,8 @@ export interface MarkdownPaneProps {
    *  only the CODE asks to be revealed. Statements leave `<details>` as authored. */
   forceOpenDetails: boolean;
   workbenchRoot: () => HTMLElement | null;
+  /** The problem's first sample case as stdin (`blocks.sampleInput`), for the solutions' Visualise. */
+  sampleInput: string;
 }
 
 /**
@@ -66,7 +69,7 @@ export interface MarkdownPaneProps {
  * (`el.innerHTML = html` then mount blocks) avoids a render-effect race; the async render can
  * outlive the mount, so a disposed ref just drops the result.
  */
-export function MarkdownPane({ md, solutions, forceOpenDetails, workbenchRoot }: MarkdownPaneProps) {
+export function MarkdownPane({ md, solutions, forceOpenDetails, workbenchRoot, sampleInput }: MarkdownPaneProps) {
   const host = useRef<HTMLDivElement>(null);
   const hosts = useRef<HTMLElement[]>([]);
 
@@ -83,7 +86,7 @@ export function MarkdownPane({ md, solutions, forceOpenDetails, workbenchRoot }:
         if (forceOpenDetails) {
           for (const details of node.querySelectorAll("details")) details.setAttribute("open", "");
         }
-        if (solutions !== "none") hosts.current = mountSolutionBlocks(node, workbenchRoot);
+        if (solutions !== "none") hosts.current = mountSolutionBlocks(node, workbenchRoot, sampleInput);
         hydrateFenceGroups(node);
         // Diagrams hydrate here too, so a diagram authored inside a practice statement renders
         // instead of sitting inert.

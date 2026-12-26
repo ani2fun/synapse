@@ -73,6 +73,9 @@ export interface WorkbenchProps {
    *  renders. The lock guards an AUTHORED example; a playground has no authored source to guard,
    *  so a lock there would only be one more click between the reader and the editor. */
   editable?: boolean;
+  /** The variant to open on, over the reader's pinned language — for a host that was asked for a
+   *  particular one (`/viz` opened from a listing's Java tab). */
+  openOn?: number;
   /** stdin for a Run when the block has no suite to read one from — the viz lab's shared input
    *  pair, so Run and Trace are fed the same thing. Ignored when `spec` is set: a suite's cases
    *  own the stdin, and two sources for it is how they disagree. */
@@ -106,6 +109,7 @@ export function Workbench({
   practice = false,
   fill = false,
   editable = false,
+  openOn,
   stdin: stdinProp,
   onEditor,
   onNeedsInput,
@@ -123,7 +127,7 @@ export function Workbench({
   const tests = useMemo(() => (spec ? new TestsState(spec) : null), []);
   // A suite kept in this browser belongs to whoever is reading, and that is not known at mount.
   const [testsLocked, setTestsLocked] = useState(persistTests === true && spec != null);
-  const start = useMemo(() => preferredIndex(variants, pinnedLanguage()), []);
+  const start = useMemo(() => openOn ?? preferredIndex(variants, pinnedLanguage()), []);
   const [active, setActive] = useState(start);
   const [menuOpen, setMenuOpen] = useState(false);
   const [authTick, setAuthTick] = useState(0);

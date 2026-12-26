@@ -250,3 +250,30 @@ describe("the Java harness reports what the client decodes", () => {
     expect(javaHarness).toContain("new Source(source)");
   });
 });
+
+describe("the Java harness is sent slim", () => {
+  const RUN_CAP_BYTES = 64 * 1024;
+
+  it("leaves a large program room under the run endpoint's cap, embedded once", () => {
+    const source = `class Main {\n${"    int filler;\n".repeat(600)}}\n`;
+    expect(source.length).toBeGreaterThan(9_000);
+    const wrapped = wrapJava(source);
+    expect(new TextEncoder().encode(wrapped).length).toBeLessThan(RUN_CAP_BYTES);
+    const embedded = wrapped.match(/USER_SOURCE_B64 = "([^"]+)"/)![1]!;
+    expect(wrapped.split(embedded)).toHaveLength(2);
+  });
+
+  it("drops comments and indentation and nothing else", () => {
+    const sent = wrapJava("").split("\n").filter((line) => line !== "");
+    const written = javaHarness.replaceAll(PLACEHOLDER, "").split("\n").map((line) => line.trim());
+    // Every line sent is a line written, in order.
+    let at = 0;
+    for (const line of sent) {
+      at = written.indexOf(line, at) + 1;
+      expect(at, line).toBeGreaterThan(0);
+    }
+    // What is missing is prose: a line of code ends in one of these, and no comment here does.
+    const missing = written.filter((line) => line !== "" && !sent.includes(line));
+    expect(missing.filter((line) => /[;{}]$/.test(line) && !/^(\/\/|\/\*|\*)/.test(line))).toEqual([]);
+  });
+});

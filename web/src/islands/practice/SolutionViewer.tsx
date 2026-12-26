@@ -14,9 +14,11 @@
  * the code, and highlighting is the only thing actually lost. Language switching keeps working,
  * because the fallback renders the active variant rather than a buffer someone has to set.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { displayLang } from "../../lib/execution/blocks";
+import { stepOverDriver } from "../../lib/execution/driver";
+import { joinHarness } from "../../lib/execution/harness";
 import type { Variant } from "../../lib/execution/blocks";
 import { canonicalLang, preferredIndex } from "../../lib/execution/language";
 import type { EditorHandle } from "../../lib/islands/editor/monaco";
@@ -24,6 +26,7 @@ import { editorHeightPx as defaultHeightPx } from "../../lib/islands/editor/hous
 import { pinnedLanguage } from "../../lib/execution/pinnedLanguage";
 import { CopyButton } from "../workbench/CopyButton";
 import { LanguagePin } from "../workbench/LanguagePin";
+import { VizLink } from "../workbench/VizLink";
 import { LANGUAGE_PINNED, LOAD_CODE, RELAYOUT } from "../workbench/contracts";
 import type { LanguagePinned, LoadCode } from "../workbench/contracts";
 import * as log from "../../lib/log";
@@ -39,9 +42,12 @@ export interface SolutionViewerProps {
   /** The workbench root LOAD_CODE targets — the practice widget's own root, or the problem page's
    *  right-pane root. `null` (no workbench) makes Copy-to-editor a harmless no-op. */
   workbenchRoot: () => HTMLElement | null;
+  /** A sample case's stdin, for Visualise: a solution reads its arguments, so it traces nothing
+   *  without them. */
+  sampleInput: string;
 }
 
-export function SolutionViewer({ variants, workbenchRoot }: SolutionViewerProps) {
+export function SolutionViewer({ variants, workbenchRoot, sampleInput }: SolutionViewerProps) {
   const start = preferredIndex(variants, pinnedLanguage());
   const [active, setActive] = useState(start);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -52,6 +58,16 @@ export function SolutionViewer({ variants, workbenchRoot }: SolutionViewerProps)
   activeRef.current = active;
 
   const variant = variants[active]!;
+  /** What Visualise opens: the class shown here, back inside its hidden driver, which is run but
+   *  not stepped through. */
+  const programs = useMemo(
+    () =>
+      variants.map(({ language, harness, source }) => ({
+        language,
+        source: stepOverDriver(language, joinHarness(language, harness, source)),
+      })),
+    [],
+  );
 
   // Lazy Monaco, mounted VISIBLE (so it measures right away). Dynamic import keeps monaco a lazy chunk.
   useEffect(() => {
@@ -190,6 +206,7 @@ export function SolutionViewer({ variants, workbenchRoot }: SolutionViewerProps)
           {variants.length > 1 && canonicalLang(variant.language) !== null && (
             <LanguagePin language={variant.language} />
           )}
+          <VizLink class="wb__ghost wb__viz" programs={programs} active={active} stdin={sampleInput} />
           <button class="wb__ghost" title="Load this solution into its language tab on the right" onClick={copyToEditor}>
             Copy to editor
           </button>

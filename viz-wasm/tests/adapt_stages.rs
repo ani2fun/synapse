@@ -274,6 +274,102 @@ fn a_dotted_hint_follows_fields() {
     );
 }
 
+fn class_obj(name: &str, members: Vec<(&str, HeapValue)>) -> HeapObject {
+    HeapObject::Class {
+        name: name.to_owned(),
+        members: members.into_iter().map(|(n, v)| (n.to_owned(), v)).collect(),
+    }
+}
+
+fn instance(cls: &str, fields: Vec<(&str, HeapValue)>) -> HeapObject {
+    HeapObject::Instance {
+        cls: cls.to_owned(),
+        fields: fields.into_iter().map(|(n, v)| (n.to_owned(), v)).collect(),
+    }
+}
+
+fn list_of(items: Vec<HeapValue>) -> HeapObject {
+    HeapObject::Arr {
+        kind: ArrKind::Lst,
+        cls: String::new(),
+        items,
+    }
+}
+
+/// `a = Dog("Rex")`, with whatever `Dog` and `a` hold under `tricks`.
+fn dog_step(own: Vec<(&str, HeapValue)>, shared: HeapValue, rest: Vec<(&str, HeapObject)>) -> HeapStep {
+    let mut heap = vec![
+        ("dog", class_obj("Dog", vec![("tricks", shared)])),
+        ("rex", instance("Dog", own)),
+    ];
+    heap.extend(rest);
+    step(1, vec![("Dog", sref("dog")), ("a", sref("rex"))], heap)
+}
+
+#[test]
+fn an_attribute_the_instance_lacks_is_read_off_its_class() {
+    let s = dog_step(
+        vec![("name", int(1))],
+        sref("shared"),
+        vec![("shared", list_of(vec![int(7)]))],
+    );
+    // Through the instance and through the class it is ONE list, which is what the reader is
+    // being shown.
+    for hint in ["a.tricks", "Dog.tricks"] {
+        assert_eq!(
+            rooting::resolve_root_id(std::slice::from_ref(&s), Some(hint), "array"),
+            Some("shared".to_owned()),
+            "{hint}"
+        );
+        assert_eq!(
+            rooting::root_id_in_step(&s, hint),
+            Some("shared".to_owned()),
+            "{hint}"
+        );
+    }
+    let cases = adapt::adapt(&trace(vec![s]), "x", "array", Some("a.tricks"), None, "t").unwrap();
+    assert_eq!(cases.cases[0].steps[0].nodes[0].label, "7");
+}
+
+#[test]
+fn an_instances_own_field_hides_its_classs_even_when_it_holds_nothing() {
+    let lists = || vec![("shared", list_of(vec![int(7)])), ("own", list_of(vec![int(8)]))];
+    let own = dog_step(vec![("tricks", sref("own"))], sref("shared"), lists());
+    assert_eq!(rooting::root_id_in_step(&own, "a.tricks"), Some("own".to_owned()));
+    // `a.tricks = None` is an answer: the class's list is not what `a.tricks` reads any more.
+    let none = dog_step(
+        vec![("tricks", HeapValue::Scalar(HeapScalar::Null))],
+        sref("shared"),
+        lists(),
+    );
+    assert_eq!(rooting::root_id_in_step(&none, "a.tricks"), None);
+}
+
+#[test]
+fn a_descriptor_on_the_class_is_never_the_root() {
+    // `__slots__` and `@property` leave an object on the class that PRODUCES the attribute, so
+    // drawing it would put Python's machinery under the name the reader typed.
+    for kind in ["member_descriptor", "property"] {
+        let s = dog_step(vec![], sref("d"), vec![("d", instance(kind, vec![]))]);
+        assert_eq!(rooting::root_id_in_step(&s, "a.tricks"), None, "{kind}");
+    }
+    let cached = instance("cached_property", vec![("attrname", int(1))]);
+    let s = dog_step(vec![], sref("d"), vec![("d", cached)]);
+    assert_eq!(rooting::root_id_in_step(&s, "a.tricks"), None);
+    // One the reader wrote is told apart by its `__get__`; any other instance is plain data.
+    for (method, expected) in [("__get__", None), ("speak", Some("d".to_owned()))] {
+        let s = dog_step(
+            vec![],
+            sref("d"),
+            vec![
+                ("d", instance("Trick", vec![("val", int(1))])),
+                ("trick", class_obj("Trick", vec![(method, sref("f"))])),
+            ],
+        );
+        assert_eq!(rooting::root_id_in_step(&s, "a.tricks"), expected, "{method}");
+    }
+}
+
 // ── segmentation ──────────────────────────────────────────────────────────────
 
 #[test]

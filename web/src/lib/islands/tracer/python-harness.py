@@ -29,6 +29,12 @@
 # only the comprehension's own variables, so the globals are read from f_globals and
 # the comprehension's variables travel separately, as the frame's "comp".
 #
+# STEP OVER: a `# viz: step over parse, show` line names module functions that run whole,
+# with everything they call, and leave no step. A problem's solution carries a driver
+# that reads its arguments, and stepping through that spends the budget before the
+# solution's first line. It is a line of the reader's own source, so they can see it,
+# and take it out to step into those functions after all.
+#
 # INPUT is served from stdin and RECORDED. The sandbox runs a program once, with
 # stdin fixed up front, so a reader cannot type into a running program — but they
 # can be asked. `input()` is replaced with a wrapper that logs every value it
@@ -39,10 +45,14 @@
 # three values must report exactly those three, in order — each as
 # {"v": value, "at": the step that read it}, because the client walks the steps
 # and has to know which values the program had reached by the one on screen.
-import sys, os, json, base64, math, types
+import sys, os, re, json, base64, math, types
 from collections import deque as _syn_deque
 
 _syn_source = base64.b64decode("__SYNAPSE_USER_SOURCE_B64__").decode("utf-8")
+_syn_step_over = frozenset(
+    name.strip()
+    for names in re.findall(r"(?m)^[ \t]*#[ \t]*viz: step over (.+)$", _syn_source)
+    for name in names.split(","))
 _syn_steps = []
 _syn_truncated = [False]
 _syn_inputs = []
@@ -279,6 +289,15 @@ def _syn_input(prompt=""):
     _syn_inputs.append({"v": value, "at": max(len(_syn_steps) - 1, 0)})
     return value
 
+def _syn_stepped_over(frame):
+    """Is this call one the source asked to step over, or inside one? By QUALIFIED name, so a
+    method that shares a function's name is still stepped."""
+    while frame is not None:
+        if frame.f_code.co_filename == "<traced>" and frame.f_code.co_qualname in _syn_step_over:
+            return True
+        frame = frame.f_back
+    return False
+
 def _syn_tracer(frame, event, arg):
     # Once the program has asked for input nobody could serve, everything that follows is
     # _SynAwaitInput travelling back out of the stack — a `return` per frame, at the line that
@@ -294,6 +313,8 @@ def _syn_tracer(frame, event, arg):
         # A class BODY. It runs once, at the `class` line, and walking it shows the reader a frame
         # named after their class stepping through `def` lines that define rather than run.
         # Returning None leaves this frame untraced; its methods are traced when called.
+        return None
+    if event == "call" and _syn_step_over and _syn_stepped_over(frame):
         return None
     if event == "exception":
         # The FIRST frame of a propagation, not the last. An exception fires this event again in

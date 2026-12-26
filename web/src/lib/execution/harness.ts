@@ -62,7 +62,7 @@ const HEAD: Record<Family, RegExp> = {
  * Index of the `}` that closes the first `{` at or after `start`, skipping comments, string and
  * char literals and Java text blocks, so a brace inside `"{"` never counts. Null when unbalanced.
  */
-function closingBrace(src: string, start: number): number | null {
+export function closingBrace(src: string, start: number): number | null {
   let depth = 0;
   let i = start;
   const n = src.length;
@@ -100,7 +100,7 @@ function closingBrace(src: string, start: number): number | null {
 }
 
 /** Types every kit's harness declares itself. Their definitions above the class are plumbing. */
-const PLATFORM = new Set(["ListNode", "TreeNode", "Node", "Main"]);
+export const PLATFORM = new Set(["ListNode", "TreeNode", "Node", "Main"]);
 
 /** A type or function declared above `class Solution`, at the class's own nesting level. */
 const DECL: Record<Family, RegExp> = {

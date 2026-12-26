@@ -134,6 +134,9 @@ export const VIZ_LAB_DRAFT_PREFIX = "viz-lab-draft";
 export const VIZ_LAB_HINT_KEY = "viz-lab-hint";
 /** The viz lab's stdin box. Shared by Run and Trace, so it is remembered like the buffer is. */
 export const VIZ_LAB_STDIN_KEY = "viz-lab-stdin";
+/** The link a lesson's "Visualise" button has just opened, left for the viz lab to take: the one
+ *  thing that lets the lab trace a linked program without being asked (`vizlab/link.ts`). */
+export const VIZ_LAB_TRACE_KEY = "viz-lab-trace";
 /** The code lab's open buffers: a JSON list of `{id, name, language, source}`. One key for the
  *  whole list, because tabs are added, renamed and closed together and a half-written list is
  *  worse than a lost keystroke. */

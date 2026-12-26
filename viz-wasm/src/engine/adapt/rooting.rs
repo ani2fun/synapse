@@ -85,8 +85,8 @@ fn resolve_dotted(steps: &[HeapStep], path: &str) -> Option<String> {
     steps.iter().find_map(|step| dotted_in_step(step, path))
 }
 
-/// `list.head` is a local or a static and then its fields; `Main.head` is one static field, named
-/// in full.
+/// `list.head` is a local or a static and then its attributes; `Main.head` is one static field,
+/// named in full.
 fn dotted_in_step(step: &HeapStep, path: &str) -> Option<String> {
     let mut parts = path.split('.');
     let head = parts.next()?;
@@ -105,18 +105,64 @@ fn local_ref(step: &HeapStep, name: &str) -> Option<String> {
 }
 
 fn follow_fields(id: &str, fields: &[&str], heap: &BTreeMap<String, HeapObject>) -> Option<String> {
-    let Some((f, rest)) = fields.split_first() else {
+    let Some((name, rest)) = fields.split_first() else {
         return Some(id.to_owned());
     };
-    match heap.get(id) {
-        Some(HeapObject::Instance { fields: fs, .. }) => fs
-            .iter()
-            .find_map(|(n, v)| match v {
-                HeapValue::Ref(to) if n == f => Some(to.clone()),
-                _ => None,
-            })
-            .and_then(|to| follow_fields(&to, rest, heap)),
+    attribute(heap.get(id)?, name, heap).and_then(|to| follow_fields(to, rest, heap))
+}
+
+/// The object that reading `name` off `object` gives, which is Python's rule: its own field, else
+/// the one its class holds. `a.tricks` is the shared list when `tricks = []` stands in the class
+/// body.
+fn attribute<'a>(
+    object: &'a HeapObject,
+    name: &str,
+    heap: &'a BTreeMap<String, HeapObject>,
+) -> Option<&'a str> {
+    let shared = match object {
+        HeapObject::Instance { cls, fields } => match named(fields, name) {
+            // Its own field is the answer even when it holds nothing: after `a.tricks = None` the
+            // class's list is no longer what `a.tricks` reads.
+            Some(own) => return target(own),
+            None => class_members(cls, heap)?,
+        },
+        HeapObject::Class { members, .. } => members,
+        _ => return None,
+    };
+    target(named(shared, name)?).filter(|id| !heap.get(*id).is_some_and(|o| is_descriptor(o, heap)))
+}
+
+/// `__slots__`, `@property` and the like put an object on the class that PRODUCES the attribute.
+/// It is not the value, and the trace does not hold the value, so the name resolves to nothing.
+/// The reader's own classes are the only ones on the heap, so an instance of any other is one of
+/// Python's; one the reader wrote is known by its `__get__`.
+fn is_descriptor(object: &HeapObject, heap: &BTreeMap<String, HeapObject>) -> bool {
+    match object {
+        HeapObject::Instance { cls, .. } => {
+            class_members(cls, heap).is_none_or(|members| named(members, "__get__").is_some())
+        }
+        _ => false,
+    }
+}
+
+fn class_members<'a>(
+    class: &str,
+    heap: &'a BTreeMap<String, HeapObject>,
+) -> Option<&'a [(String, HeapValue)]> {
+    heap.values().find_map(|o| match o {
+        HeapObject::Class { name, members } if name == class => Some(members.as_slice()),
         _ => None,
+    })
+}
+
+fn named<'a>(values: &'a [(String, HeapValue)], name: &str) -> Option<&'a HeapValue> {
+    values.iter().find_map(|(n, v)| (n == name).then_some(v))
+}
+
+fn target(value: &HeapValue) -> Option<&str> {
+    match value {
+        HeapValue::Ref(id) => Some(id),
+        HeapValue::Scalar(_) => None,
     }
 }
 

@@ -29,6 +29,9 @@ export const LANGUAGES: [string, string[]][] = [
   ["sql", ["sql", "sqlite"]],
 ];
 
+/** The languages with a tracer harness (`lib/islands/tracer`), in the order their tabs appear. */
+export const TRACED_LANGUAGES = ["python", "java"] as const;
+
 /** Fold a fence alias onto its canonical token: trimmed, case-insensitive; blank or unknown →
  *  `null` (which is also the "this fence is not runnable" answer). */
 export function canonicalLang(alias: string): string | null {

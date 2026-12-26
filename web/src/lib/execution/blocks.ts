@@ -6,6 +6,7 @@
 
 import { splitHarness } from "./harness";
 import type { Harness } from "./harness";
+import { stdinFor } from "./judge";
 import type { TestSpec } from "./judge";
 
 interface RawVariant {
@@ -90,6 +91,11 @@ export function displayLang(alias: string): string {
 /** Seed the values grid from an authored case. */
 export function seedValues(spec: TestSpec, caseIndex: number): Record<string, string> {
   return spec.cases[caseIndex]?.args ?? {};
+}
+
+/** The first authored case as the program reads it; empty when there is no suite. */
+export function sampleInput(spec: TestSpec | null): string {
+  return spec ? stdinFor(spec.args, seedValues(spec, 0)) : "";
 }
 
 /** The active case's expected stdout, when declared. */
