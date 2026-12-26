@@ -62,7 +62,7 @@ woven into the compiled classes.**
 ## Consequences
 
 - The sandbox must run JDK 24 or later. It runs 25; an older image fails to compile the harness.
-- Tracing costs about 2.5 to 3.5 seconds of CPU, most of it two compilations. It fits the smallest
+- Tracing costs about 2 seconds of CPU, most of it two compilations. It fits the smallest
   budget any run gets.
 - A step is a line, so `a = 1; b = 2;` on one line is one step. A loop written on one line is
   stepped once per pass.

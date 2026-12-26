@@ -70,7 +70,9 @@ fn compiled_requests_use_the_marker_file_trick_and_normalise_java() {
     );
     let cmd = &body["cmd"][0];
     let shell = cmd["args"][2].as_str().unwrap();
-    assert!(shell.starts_with("javac Main.java 2>__cf_cerr; echo $? >__cf_crc;"));
+    assert!(shell.starts_with(
+        "javac -J-XX:TieredStopAtLevel=1 -J-XX:+UseSerialGC Main.java 2>__cf_cerr; echo $? >__cf_crc;"
+    ));
     assert!(shell.contains(
         "if [ \"$(cat __cf_crc)\" != \"0\" ]; then exit 0; fi; \
          java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp . Main"

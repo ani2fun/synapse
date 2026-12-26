@@ -30,7 +30,7 @@ async fn trace(runner: &GoJudgeRunner, source: &str, stdin: Option<&str>) -> (St
         )
         .await
         .unwrap();
-    let (out, trace) = tracer::split(&result.stdout);
+    let (out, trace) = tracer::split(&result);
     (out.to_owned(), trace)
 }
 

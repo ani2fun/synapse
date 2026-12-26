@@ -22,6 +22,12 @@ pub(crate) const FORMATTER_MISSING: &str = "__cf_formatter_missing";
 const FORMAT_CPU: u64 = 5;
 const FORMAT_CLOCK: u64 = 10;
 
+/// `javac` lives for under a second, and the JVM's defaults are for a server that runs for days: it
+/// spends more CPU optimising the compiler, on several threads, than compiling. The quick compiler
+/// and one collector thread take a traced run from 3.0 to 1.9 CPU seconds. The PROGRAM keeps the
+/// defaults, because it may be a long computation that repays them.
+const JAVAC: &str = "javac -J-XX:TieredStopAtLevel=1 -J-XX:+UseSerialGC Main.java";
+
 const DEFAULT_CPU: u64 = 15;
 const DEFAULT_CLOCK: u64 = 30;
 const DEFAULT_MEMORY_MIB: u64 = 512;
@@ -75,7 +81,7 @@ impl Recipe {
             Language::Python => Self::interpreted("main.py", "python3 main.py"),
             Language::Java => Self::compiled(
                 "Main.java",
-                "javac Main.java",
+                JAVAC,
                 "java -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp . Main",
             ),
             Language::Scala => Recipe {

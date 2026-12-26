@@ -67,7 +67,7 @@ async fn traced() -> Option<(String, Vec<serde_json::Value>, serde_json::Value)>
         .run(Language::Python, &source, Some(STDIN), Tier::Anonymous)
         .await
         .unwrap();
-    let (program_out, trace) = tracer::split(&result.stdout);
+    let (program_out, trace) = tracer::split(&result);
     let steps = trace["steps"].as_array().unwrap().clone();
     assert!(
         steps.len() > 20,
@@ -184,7 +184,7 @@ async fn trace_of(source: &str) -> Option<(String, serde_json::Value)> {
         )
         .await
         .unwrap();
-    let (out, trace) = tracer::split(&result.stdout);
+    let (out, trace) = tracer::split(&result);
     Some((out.to_owned(), trace))
 }
 

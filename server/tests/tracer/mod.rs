@@ -4,6 +4,7 @@
 //! these suites, and a dependency earns its place by being needed in the product (RS001).
 
 use synapse_server::execution::infrastructure::GoJudgeRunner;
+use synapse_shared::execution::RunResult;
 
 const PLACEHOLDER: &str = "__SYNAPSE_USER_SOURCE_B64__";
 
@@ -25,10 +26,13 @@ pub fn wrap(harness: &str, source: &str) -> String {
 }
 
 /// The trace the harness printed between its markers, and everything the program printed before.
-pub fn split(stdout: &str) -> (&str, serde_json::Value) {
-    let (program_out, rest) = stdout
+/// A run without one says how it ended: a time-out prints nothing at all, so its stdout alone
+/// cannot be told from a harness that is broken.
+pub fn split(result: &RunResult) -> (&str, serde_json::Value) {
+    let (program_out, rest) = result
+        .stdout
         .split_once("__SYNAPSE_HEAP_BEGIN__")
-        .unwrap_or_else(|| panic!("no heap trace in stdout: {stdout}"));
+        .unwrap_or_else(|| panic!("no heap trace in {result:?}"));
     let body = rest.split("__SYNAPSE_HEAP_END__").next().unwrap_or_default();
     (
         program_out,
