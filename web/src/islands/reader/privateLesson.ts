@@ -31,6 +31,7 @@ import * as log from "../../lib/log";
 import { hasSavedSession } from "../../lib/islands/auth/sessionToken";
 import { installPrivateMedia, resolveMedia } from "../../lib/privateMedia";
 import { boot, earlyBearer, settled, signIn } from "../auth/store";
+import { landOnHash } from "./hashLanding";
 import { mountPrivateShelf } from "./privateShelf";
 import { browseRowsHtml, escapeHtml as escape } from "./shelf";
 
@@ -344,6 +345,7 @@ async function render(
   if (!body) return;
   body.replaceChildren(holdMedia(bodyHtml));
   status("");
+  landOnHash(body);
   // Start the media fetch, but do not wait for it here: a private lesson video is fetched whole
   // with the bearer (tens of MB), and the widgets, pager, sidebar and chrome below do not need it.
   // The media nodes are collected synchronously before the first await, so the hydrators' DOM
