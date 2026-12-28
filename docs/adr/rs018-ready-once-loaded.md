@@ -38,13 +38,18 @@ registered source once. From then on RS014 holds unchanged.**
 
 ## Amendment — the index is built before the gate opens
 
-The first deploy under this decision kept every book available, and its first page still took more
-than eight seconds. The catalog and its search index are built when a request needs them, so on a new
-instance the first reader waited for all of it, with everyone else behind them. After every push to a
-book, one reader waited for the same work.
+The catalog and its search index are built when a request needs them. So the first reader of a new
+instance waited for all of it, 1.2 s in production, with everyone else behind them, and after every
+push to a book one reader waited for the same work.
 
 **The sync loop now builds the index itself, after every tick and before the gate opens for the first
 time.** A tick that changed nothing costs a version check. The work counts toward the three minutes.
 
 The build also left the async workers. It is a second or more of pure CPU for the full library, and
 the pod has one CPU, so one worker: while it ran there, no other request was answered.
+
+This does not make the switch itself seamless. In the first two deploys under this decision one page
+hung for as long as its client waited, and two requests got a 502. The router's log has all three
+going to the old instance, up to three seconds after it was told to stop: it had stopped accepting,
+and the router had not yet heard. The remedy is a pause before the old instance stops, which belongs
+to the deployment (`preStop`, in the infra repository), not to readiness.
