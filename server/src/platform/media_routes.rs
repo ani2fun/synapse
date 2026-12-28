@@ -111,7 +111,7 @@ async fn media(
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| parse_range(v, found.len));
+        .and_then(|v| file_body::parse_range(v, found.len));
     let (status, start, len) = match range {
         Some((start, end)) => (StatusCode::PARTIAL_CONTENT, start, end - start + 1),
         None => (StatusCode::OK, 0, found.len),
@@ -161,21 +161,6 @@ async fn gate(state: &MediaRoutes, source_id: &str, headers: &HeaderMap) -> Resu
     Err((status, [(header::CACHE_CONTROL, PRIVATE_MEDIA_CACHE)]).into_response())
 }
 
-/// `bytes=start[-end]` (a single range; suffix/multi ranges fall back to the full 200).
-/// Out-of-bounds → `None` (full response): a malformed or unsatisfiable range degrades to the
-/// full 200 rather than erroring.
-fn parse_range(value: &str, total: u64) -> Option<(u64, u64)> {
-    let spec = value.strip_prefix("bytes=")?;
-    let (start, end) = spec.split_once('-')?;
-    let start: u64 = start.parse().ok()?;
-    let end: u64 = if end.is_empty() {
-        total.checked_sub(1)?
-    } else {
-        end.parse().ok()?
-    };
-    (start <= end && end < total).then_some((start, end))
-}
-
 fn content_type_of(path: &Path) -> &'static str {
     match path.extension().and_then(|ext| ext.to_str()) {
         Some("png") => "image/png",
@@ -185,6 +170,7 @@ fn content_type_of(path: &Path) -> &'static str {
         Some("svg") => "image/svg+xml",
         Some("mp4") => "video/mp4",
         Some("webm") => "video/webm",
+        Some("mp3") => "audio/mpeg",
         Some("pdf") => "application/pdf",
         _ => "application/octet-stream",
     }

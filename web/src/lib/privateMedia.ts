@@ -37,13 +37,25 @@ export function fetchPrivateText(url: string): Promise<string> {
   return textFetcher(url);
 }
 
+/**
+ * The TEXT of a data file that sits beside a recording (a transcript's word timings). With the
+ * bearer in a private book, for the reason `fetchPrivateText` gives; a plain fetch otherwise.
+ */
+export async function mediaText(url: string): Promise<string> {
+  if (textFetcher != null && isGated(url)) return textFetcher(url);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${response.status}`);
+  return response.text();
+}
+
 /** Whether a resolver is installed, i.e. whether a raw `/media/…` path would be refused. */
 export function privateMediaActive(): boolean {
   return fetcher != null;
 }
 
-/** The gated paths a resolver fetches: book media, and lesson-local images (ADR-RS013). */
+/** The gated paths a resolver fetches: book media, and lesson-local files (ADR-RS013, RS016). */
 const GATED = ["/media/", "/content-assets/"];
+const isGated = (url: string): boolean => GATED.some((prefix) => url.startsWith(prefix));
 
 /**
  * A URL the browser can show for `url`: itself when no resolver is installed or it is not a
@@ -51,7 +63,7 @@ const GATED = ["/media/", "/content-assets/"];
  * original path, so the broken-image mark still says what happened rather than leaving a blank.
  */
 export function resolveMedia(url: string): Promise<string> {
-  if (fetcher == null || !GATED.some((prefix) => url.startsWith(prefix))) return Promise.resolve(url);
+  if (fetcher == null || !isGated(url)) return Promise.resolve(url);
   let hit = resolved.get(url);
   if (hit == null) {
     hit = fetcher(url).catch(() => url);

@@ -1,0 +1,170 @@
+/* ── AUDIO TRANSCRIPT ───────────────────────────────────────────────────────────────────────
+   A recording and its text (islands/widgets/AudioTranscript.ts), and the glosses in it
+   (islands/widgets/Gloss.ts). */
+
+.audio-transcript { position: relative; }
+
+.audio-transcript .transcript-hint {
+  margin: 0 0 1rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.transcript-line { cursor: pointer; }
+
+/* The word being said. The read-aloud player paints whole sentences with this same highlight
+   (listen.css); a single word needs a little more colour to be seen, and only here. */
+.audio-transcript *::highlight(listen-now) {
+  background-color: hsl(var(--primary) / 0.32);
+  color: inherit;
+}
+
+/* ── the bar: sticky to the foot of the window for as long as the dialogue is on screen ──
+   The reader's floating buttons (menu, scroll-to-top; reader.css) stand at the column's right
+   edge, so the bar stops short of them. */
+.transcript-bar {
+  position: sticky;
+  bottom: 0.5rem;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+  margin-inline-end: 3.25rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.transcript-bar__btn {
+  min-width: 2.25rem;
+  height: 2.25rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.transcript-bar__btn--primary {
+  border-color: transparent;
+  background: var(--brand);
+  color: var(--text-onbrand);
+}
+
+.transcript-bar__time {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.transcript-bar__seek {
+  flex: 1 1 5rem;
+  min-width: 5rem;
+  accent-color: var(--brand);
+}
+
+.transcript-bar__jump {
+  height: 2.25rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--border-interactive);
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.transcript-bar__jump[hidden] { display: none; }
+
+@media (max-width: 640px) {
+  .transcript-bar { gap: 0.35rem; padding: 0.4rem 0.5rem; }
+  .transcript-bar__rate { max-width: 4.25rem; padding-inline: 0.25rem; margin-inline-start: auto; }
+}
+
+.transcript-bar__rate {
+  height: 2.25rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+
+/* ── glosses: only the ones that open a page are underlined ──
+   Blue is what the course marks them with, and it has to be a blue of their own: the theme's link
+   colour is the same green as its bold, and the bold words are the lesson's grammar point. */
+.synapse-prose { --gloss: 222 65% 36%; }
+.dark .synapse-prose { --gloss: 216 90% 76%; }
+
+.synapse-prose .gloss,
+.synapse-prose .gloss strong {
+  color: hsl(var(--gloss));
+}
+
+.synapse-prose .gloss { text-decoration: none; }
+
+.synapse-prose a.gloss {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: currentColor;
+  text-underline-offset: 3px;
+}
+
+.synapse-prose a.gloss:hover { text-decoration-style: solid; }
+
+.synapse-prose .gloss:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--border-interactive);
+  outline-offset: 2px;
+}
+
+/* The one instruction a reader needs, in the colour it talks about. */
+.synapse-prose .gloss-hint {
+  width: fit-content;
+  margin: 1rem 0;
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--radius-sm);
+  background: hsl(var(--gloss) / 0.1);
+  color: hsl(var(--gloss));
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.gloss-tip {
+  position: fixed;
+  z-index: 60;
+  max-width: min(22rem, calc(100vw - 1rem));
+  padding: 0.4rem 0.65rem;
+  border-radius: var(--radius-md);
+  background: hsl(var(--foreground));
+  color: hsl(var(--background));
+  font-size: 0.875rem;
+  line-height: 1.35;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+
+.gloss-tip[hidden] { display: none; }
+
+.gloss-tip__phrase { font-weight: 600; }
+
+/* The rule above the grammar line is this block's own top border. */
+.gloss-tip__note {
+  margin-top: 0.4rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid hsl(var(--background) / 0.25);
+  color: hsl(var(--background) / 0.75);
+  font-size: 0.72rem;
+}

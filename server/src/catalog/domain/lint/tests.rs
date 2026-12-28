@@ -323,3 +323,58 @@ fn a_local_image_the_server_never_serves_is_an_error() {
         2
     );
 }
+
+// ── lesson-local recordings (ADR-RS016) ───────────────────────────────────────
+
+const TRANSCRIPT: &str = "<div class=\"audio-transcript\" data-timings=\"_assets/d.timings.json\">\n\n\
+                          <audio controls src=\"_assets/d.mp3\"></audio>\n\n</div>";
+
+#[test]
+fn a_recording_and_its_timings_beside_the_lesson_are_clean() {
+    let source = book_source(
+        Some("french"),
+        vec![dir("01-articles", vec![file("01-d.md", &lesson(TRANSCRIPT))])],
+    );
+    let sidecars = Sidecars {
+        asset_files: vec![
+            "01-articles/_assets/d.mp3".to_owned(),
+            "01-articles/_assets/d.timings.json".to_owned(),
+        ],
+        ..Sidecars::default()
+    };
+    assert!(errors(&lint(&source, &sidecars)).is_empty());
+}
+
+#[test]
+fn a_recording_with_no_file_or_a_type_the_server_never_serves_is_an_error() {
+    let source = book_source(
+        Some("french"),
+        vec![dir(
+            "01-articles",
+            vec![
+                file("01-d.md", &lesson(TRANSCRIPT)),
+                file(
+                    "02-e.md",
+                    &lesson("<audio controls src=\"_assets/e.wav\"></audio>"),
+                ),
+            ],
+        )],
+    );
+    let findings = lint(&source, &Sidecars::default());
+    let errors = errors(&findings);
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("no file at 01-articles/_assets/d.mp3"))
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("no file at 01-articles/_assets/d.timings.json"))
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|m| m.contains("`_assets/e.wav` is never served"))
+    );
+}

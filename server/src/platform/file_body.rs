@@ -25,5 +25,20 @@ pub async fn streamed(path: &Path, start: u64, len: u64) -> std::io::Result<Body
     )))
 }
 
+/// `bytes=start[-end]` (a single range; suffix/multi ranges fall back to the full 200).
+/// Out-of-bounds → `None` (full response): a malformed or unsatisfiable range degrades to the
+/// full 200 rather than erroring.
+pub fn parse_range(value: &str, total: u64) -> Option<(u64, u64)> {
+    let spec = value.strip_prefix("bytes=")?;
+    let (start, end) = spec.split_once('-')?;
+    let start: u64 = start.parse().ok()?;
+    let end: u64 = if end.is_empty() {
+        total.checked_sub(1)?
+    } else {
+        end.parse().ok()?
+    };
+    (start <= end && end < total).then_some((start, end))
+}
+
 #[cfg(test)]
 mod tests;

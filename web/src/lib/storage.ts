@@ -109,6 +109,9 @@ export const THEME_KEY = "theme";
 export const LISTEN_VOICE_KEY = "listen-voice";
 /** The listen bar's playback speed (`"1"` … `"2"`) — `playbackRate`, never a synthesis setting. */
 export const LISTEN_RATE_KEY = "listen-rate";
+/** The audio transcript's playback speed (`"0.5"` … `"1.5"`). Its own key, not the listen bar's: a
+ *  learner slows a recording in a foreign language down, and speeds a lesson read aloud up. */
+export const TRANSCRIPT_RATE_KEY = "transcript-rate";
 /** The diagram editors' two-pane split percentage. Shared by `/d2` and `/mermaid`: how wide the
  *  source pane sits is a preference about the workspace, not about the language in it. */
 export const DIAGRAM_LAB_PANE_KEY = "diagram-lab-pane";

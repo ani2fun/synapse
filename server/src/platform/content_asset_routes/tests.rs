@@ -1,4 +1,5 @@
-//! The URL split: only `{slug path}/_assets/_simulators/…` and public images are ever looked up.
+//! The URL split: only `{slug path}/_assets/_simulators/…`, public images and recordings are
+//! ever looked up.
 
 #![allow(clippy::unwrap_used)]
 
@@ -44,7 +45,7 @@ fn an_image_beside_the_lesson_or_in_a_plain_subfolder_is_served() {
         let rest = format!("book/lesson/_assets/{file}");
         let (_, served, kind) = split(&rest).unwrap();
         assert_eq!(served, file);
-        assert_eq!(kind, Kind::Image);
+        assert_eq!(kind, Kind::Media);
     }
 }
 
@@ -64,4 +65,16 @@ fn a_path_without_an_assets_segment_is_not_an_asset() {
         split("_assets/_simulators/index.html").is_none(),
         "no slug path before it"
     );
+}
+
+#[test]
+fn a_recording_and_its_timings_are_served_but_no_other_json_is() {
+    for file in ["dialogue-1.mp3", "dialogue-1.timings.json"] {
+        let rest = format!("book/lesson/_assets/{file}");
+        let (_, served, kind) = split(&rest).unwrap();
+        assert_eq!(served, file);
+        assert_eq!(kind, Kind::Media);
+    }
+    assert!(split("book/lesson/_assets/notes.json").is_none());
+    assert!(split("book/lesson/_assets/_drafts/dialogue-1.mp3").is_none());
 }

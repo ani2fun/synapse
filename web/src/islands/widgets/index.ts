@@ -1,6 +1,6 @@
 /**
- * The lesson-body widget families — quiz, exercise sets, diagrams, simulators and citations — plus the one
- * page-wide singleton they share, the codebench modal. Auto-hydrates on import, mirroring
+ * The lesson-body widget families — quiz, exercise sets, diagrams, simulators, audio transcripts,
+ * glosses and citations — plus the one page-wide singleton they share, the codebench modal. Auto-hydrates on import, mirroring
  * `workbench/index.ts` and `practice/index.ts`: the entry script imports this unconditionally
  * (`[...path].astro`, `blog/[slug].astro`), and this module decides what applies.
  *
@@ -19,6 +19,8 @@ import { hydrateExercises } from "./Exercise";
 import { hydrateDiagrams } from "./Diagrams";
 import { hydrateSimulators } from "./Simulator";
 import { hydrateCitations } from "./Citations";
+import { hydrateAudioTranscripts } from "./AudioTranscript";
+import { hydrateGlosses } from "./Gloss";
 import { CodebenchModal } from "./Codebench";
 
 let codebenchMounted = false;
@@ -40,15 +42,18 @@ function init(): void {
   const exercises = hydrateExercises(document);
   const diagrams = hydrateDiagrams(document);
   const sims = hydrateSimulators(document);
+  const transcripts = hydrateAudioTranscripts(document);
   // Citations are prose furniture rather than a widget family, so they hydrate over the whole
   // document like the rest but report separately — a lesson carries hundreds of them, and folding
   // that count into the widget line would drown it.
   const cites = hydrateCitations(document);
-  if (quizzes > 0 || exercises > 0 || diagrams > 0 || sims > 0) {
+  const glosses = hydrateGlosses(document);
+  if (quizzes > 0 || exercises > 0 || diagrams > 0 || sims > 0 || transcripts > 0) {
     log.info(
-      `hydrated ${quizzes} quiz card(s), ${exercises} exercise set(s), ${diagrams} diagram(s), ${sims} simulator(s)`,
+      `hydrated ${quizzes} quiz card(s), ${exercises} exercise set(s), ${diagrams} diagram(s), ${sims} simulator(s), ${transcripts} audio transcript(s)`,
     );
   }
+  if (glosses > 0) log.debug(`glosses: ${glosses} phrase(s) with a hint`);
   if (cites > 0) log.debug(`citations: ${cites} marker(s) tappable`);
 }
 

@@ -32,3 +32,21 @@ describe("lesson-local images", () => {
     expect(localImageUrl("_assets/x.png", undefined)).toBe("_assets/x.png");
   });
 });
+
+// Lesson-local recordings (ADR-RS016) are raw HTML, rewritten in the tag's own text.
+describe("lesson-local recordings", () => {
+  const transcript = (audio: string, timings: string) =>
+    `<div class="audio-transcript" data-timings="${timings}">\n\n<audio controls src="${audio}"></audio>\n\n</div>`;
+
+  it("point an <audio> and its timings at the files beside the lesson", async () => {
+    const html = await renderLesson(transcript("_assets/d.mp3", "./_assets/d.timings.json"), { slugPath: PAGE });
+    expect(html).toContain(`src="/content-assets/${PAGE}/_assets/d.mp3"`);
+    expect(html).toContain(`data-timings="/content-assets/${PAGE}/_assets/d.timings.json"`);
+  });
+
+  it("leave a path that is not lesson-local, and a page with no slug path, as written", async () => {
+    const media = await renderLesson(transcript("/media/b/d.mp3", "/media/b/d.json"), { slugPath: PAGE });
+    expect(media).toContain('src="/media/b/d.mp3"');
+    expect(await renderLesson(transcript("_assets/d.mp3", "_assets/d.timings.json"))).toContain('src="_assets/d.mp3"');
+  });
+});

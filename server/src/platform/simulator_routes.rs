@@ -151,6 +151,7 @@ pub(crate) fn content_type_of(path: &Path) -> &'static str {
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
         Some("ico") => "image/x-icon",
+        Some("mp3") => "audio/mpeg",
         Some("woff") => "font/woff",
         Some("woff2") => "font/woff2",
         Some("txt") => "text/plain; charset=utf-8",

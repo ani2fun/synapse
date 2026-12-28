@@ -78,3 +78,28 @@ describe("fetchPrivateText", () => {
     await expect(media.fetchPrivateText("/media/b/a.png")).rejects.toThrow();
   });
 });
+
+describe("mediaText", () => {
+  it("reads a private book's data file with the bearer, and leaves other paths to a plain fetch", async () => {
+    vi.resetModules();
+    const media = await import("./privateMedia");
+    const plain = vi.fn(async () => new Response("plain"));
+    vi.stubGlobal("fetch", plain);
+    await expect(media.mediaText("/media/b/dialogue-1.json")).resolves.toBe("plain");
+
+    media.installPrivateMedia(async (u) => u, async (url) => `gated ${url}`);
+    await expect(media.mediaText("/media/b/dialogue-1.json")).resolves.toBe("gated /media/b/dialogue-1.json");
+    const beside = "/content-assets/b/topic/dialogue-1/_assets/dialogue-1.timings.json";
+    await expect(media.mediaText(beside)).resolves.toBe(`gated ${beside}`);
+    expect(plain).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects when the file is refused", async () => {
+    vi.resetModules();
+    const media = await import("./privateMedia");
+    vi.stubGlobal("fetch", async () => new Response("", { status: 401 }));
+    await expect(media.mediaText("/media/b/dialogue-1.json")).rejects.toThrow("401");
+    vi.unstubAllGlobals();
+  });
+});

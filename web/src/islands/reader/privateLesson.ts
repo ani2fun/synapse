@@ -165,7 +165,8 @@ async function textOf(src: string): Promise<string> {
 }
 
 const GATED_MEDIA =
-  'img[src^="/media/"], img[src^="/content-assets/"], video[src^="/media/"], audio[src^="/media/"], source[src^="/media/"]';
+  'img[src^="/media/"], img[src^="/content-assets/"], video[src^="/media/"], audio[src^="/media/"], ' +
+  'audio[src^="/content-assets/"], source[src^="/media/"]';
 /** Where a gated file's path waits until its bytes have been fetched with the bearer. */
 const HELD_SRC = "data-private-src";
 
