@@ -1,6 +1,6 @@
 # RS018 — An instance is ready once its library is loaded
 
-**Status:** accepted · 2026-12-28 · amends RS014
+**Status:** accepted · 2026-12-28 · amends RS014 · **amended the same day** (see *Amendment* below)
 
 ## Context
 
@@ -35,3 +35,16 @@ registered source once. From then on RS014 holds unchanged.**
 - A pod that starts with no old one beside it, after a node failure, now serves nothing until its
   books are there, where it used to serve the primary checkout alone. That is a minute or so added
   to an outage that has already happened, and never more than three.
+
+## Amendment — the index is built before the gate opens
+
+The first deploy under this decision kept every book available, and its first page still took more
+than eight seconds. The catalog and its search index are built when a request needs them, so on a new
+instance the first reader waited for all of it, with everyone else behind them. After every push to a
+book, one reader waited for the same work.
+
+**The sync loop now builds the index itself, after every tick and before the gate opens for the first
+time.** A tick that changed nothing costs a version check. The work counts toward the three minutes.
+
+The build also left the async workers. It is a second or more of pure CPU for the full library, and
+the pod has one CPU, so one worker: while it ran there, no other request was answered.

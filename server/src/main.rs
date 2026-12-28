@@ -314,17 +314,22 @@ fn spawn_content_sync(
         // Pinned: the primary plus any LOCAL satellites. Neither is a registry row, so a reconcile
         // rebuilt from the registry alone would drop them — it has to be additive over these.
         content.pinned.clone(),
-    )
-    .opening(content.library.clone());
+    );
     tracing::info!(
         cache = %cfg.content_cache,
         interval_seconds = cfg.content_sync_seconds,
         "content sync loop starting"
     );
+    let catalog = Arc::clone(&admin.catalog);
     tokio::spawn(run_content_sync(
         sync,
         Duration::from_secs(cfg.content_sync_seconds),
         trigger,
+        content.library.clone(),
+        move || {
+            let catalog = Arc::clone(&catalog);
+            async move { catalog.refresh().await }
+        },
     ));
 }
 

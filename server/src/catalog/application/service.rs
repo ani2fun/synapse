@@ -16,6 +16,7 @@ use crate::catalog::domain::catalog::{
 use crate::catalog::domain::lesson::LessonContent;
 use crate::catalog::domain::search::{SearchHit, SearchIndex};
 use crate::catalog::domain::{frontmatter, lesson_assets, merge, resolver, search, walker};
+use crate::platform::blocking::run_blocking;
 
 /// One content version's answers: the browsable tree and the searchable one.
 ///
@@ -336,6 +337,13 @@ impl<R: ContentRepository> CatalogService<R> {
         Ok(hits)
     }
 
+    /// Bring the snapshot up to date now, so that no reader is the one who waits for it. Called
+    /// after every content sync; free when nothing moved. A failure is logged where it happens and
+    /// leaves the last good snapshot serving.
+    pub async fn refresh(&self) {
+        let _ = self.current().await;
+    }
+
     /// The version-gated cache: hit iff the cached version equals the repo's current one.
     ///
     /// The index is built HERE rather than inside `merge::assemble`, though the bodies are in
@@ -445,17 +453,22 @@ impl<R: ContentRepository> CatalogService<R> {
         let sources = self.repo.load_sources().await?;
         let load_ms = t_load.elapsed().as_millis();
         let placements = self.placements.snapshot();
-        let t_walk = std::time::Instant::now();
-        let walk = Arc::new(merge::assemble(&sources, &placements).map_err(ContentError::IndexInvalid)?);
-        let walk_ms = t_walk.elapsed().as_millis();
+        // A second or more of pure CPU over a full library, and the pod has one CPU, so one async
+        // worker: run there, it would hold up every other request until it was done.
+        let (walk, search, walk_ms, index_ms) = run_blocking(move || {
+            let t_walk = std::time::Instant::now();
+            let walk = merge::assemble(&sources, &placements).map_err(ContentError::IndexInvalid)?;
+            let walk_ms = t_walk.elapsed().as_millis();
+            // The last use of `sources`: every body is still in memory from the walk, and is
+            // dropped when this returns.
+            let t_index = std::time::Instant::now();
+            let search = search::index_of(&sources, &walk);
+            Ok::<_, ContentError>((Arc::new(walk), search, walk_ms, t_index.elapsed().as_millis()))
+        })
+        .await?;
         for warning in &walk.warnings {
             tracing::warn!(?warning, "catalog: content warning");
         }
-        // The last use of `sources`: every body is still in memory from the walk, and is dropped
-        // with it on the next line.
-        let t_index = std::time::Instant::now();
-        let search = search::index_of(&sources, &walk);
-        let index_ms = t_index.elapsed().as_millis();
         tracing::info!(documents = search.len(), %version, load_ms, walk_ms, index_ms, "catalog: search index built");
         let snapshot = Arc::new(Snapshot { walk, search });
         *self.cache.write().await = Some((version, Arc::clone(&snapshot)));

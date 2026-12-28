@@ -36,8 +36,8 @@ use crate::platform::health::LibraryGate;
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_mins(1);
 
-/// How long a new instance may stay out of rotation for its first reconcile, which downloads
-/// every registered book: about a minute for this library. Well under the ten minutes after which
+/// How long a new instance may stay out of rotation while it downloads every registered book and
+/// indexes them: about a minute for this library. Well under the ten minutes after which
 /// Kubernetes calls a rollout failed.
 pub const FIRST_SYNC_LIMIT: Duration = Duration::from_mins(3);
 
@@ -62,8 +62,6 @@ pub struct ContentSync<R, F> {
     /// Which sources are held back, and why. Internal state rather than a collaborator: it is
     /// derived entirely from failures this loop has already seen.
     throttle: Throttle,
-    /// Opened by the first reconcile that gets through the registry.
-    library: LibraryGate,
 }
 
 impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
@@ -85,25 +83,18 @@ impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
             audiences,
             pinned,
             throttle: Throttle::default(),
-            library: LibraryGate::opened(),
         }
     }
 
-    /// Open `library` once every registered source has been tried and what landed is mounted.
-    #[must_use]
-    pub fn opening(mut self, library: LibraryGate) -> Self {
-        self.library = library;
-        self
-    }
-
-    /// Reconcile once. Returns the number of sources whose content moved, for the caller's log.
-    pub async fn tick(&self) -> usize {
+    /// Reconcile once. Returns the number of sources whose content moved, or `None` when the
+    /// registry could not be read, so nothing is known about which sources there are.
+    pub async fn tick(&self) -> Option<usize> {
         let registered = match self.registry.list().await {
             Ok(rows) => rows,
             Err(error) => {
                 // The registry being unreachable must not unmount what is already serving.
                 tracing::warn!(%error, "content sync: registry unavailable, keeping the current mount");
-                return 0;
+                return None;
             }
         };
 
@@ -146,10 +137,7 @@ impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
         let (roots, placements) = order.into_parts();
         self.mounted.publish(roots);
         self.placements.publish(placements);
-        // Whether or not every source landed: one that cannot be fetched is an absent book, and
-        // must not hold back the others. An unreadable registry returned above, so it does.
-        self.library.open();
-        landed
+        Some(landed)
     }
 
     /// Returns whether new content landed.
@@ -399,15 +387,29 @@ impl Throttle {
 
 /// Run forever, one reconcile per interval — or sooner, when `trigger` is notified. The first tick
 /// happens immediately so a boot does not wait a full period before satellites appear.
-pub async fn run<R: ContentSources + 'static, F: ContentFetcher + 'static>(
+///
+/// `index` brings the catalog up to date with what each tick mounted. `library` opens after the
+/// first one that got through the registry, whether or not every source landed: one that cannot be
+/// fetched is an absent book, and must not hold back the others.
+pub async fn run<R, F, Indexed>(
     sync: ContentSync<R, F>,
     interval: Duration,
     trigger: SyncTrigger,
-) {
+    library: LibraryGate,
+    index: impl Fn() -> Indexed + Send,
+) where
+    R: ContentSources + 'static,
+    F: ContentFetcher + 'static,
+    Indexed: Future<Output = ()> + Send,
+{
     loop {
         let landed = sync.tick().await;
-        if landed > 0 {
-            tracing::info!(landed, "content sync: sources updated");
+        index().await;
+        if let Some(landed) = landed {
+            library.open();
+            if landed > 0 {
+                tracing::info!(landed, "content sync: sources updated");
+            }
         }
         // A notify that arrives DURING a tick is not lost: `Notify` stores one permit, so the
         // wait below returns immediately and the next reconcile sees the change that prompted it.

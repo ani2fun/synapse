@@ -25,6 +25,7 @@ use synapse_server::catalog::application::{
 use synapse_server::catalog::domain::content_tree::PRIMARY_SOURCE_ID;
 use synapse_server::catalog::infrastructure::{
     ContentCache, ContentSync, FileSystemContentRepository, MountOrder, MountedSources, SourceRoot,
+    SyncTrigger, run_content_sync,
 };
 use synapse_server::identity::domain::Username;
 use synapse_server::platform::health::LibraryGate;
@@ -389,7 +390,7 @@ async fn an_unchanged_answer_clears_the_error_a_passing_outage_left() {
     let row = registry.list().await.unwrap().into_iter().next().unwrap();
     assert_eq!(row.last_error, None, "the forge answered, so the error is over");
     assert_eq!(row.last_sha.as_deref(), Some("abc1234"));
-    assert_eq!(landed, 0, "recovering is not new content");
+    assert_eq!(landed, Some(0), "recovering is not new content");
     assert_eq!(
         *fetcher.inner.pulls.lock().unwrap(),
         1,
@@ -654,10 +655,45 @@ async fn a_failing_source_waits_longer_each_time_and_a_requested_sync_asks_at_on
     assert_eq!(*fetcher.0.lock().unwrap(), 5);
 }
 
-/// An instance takes traffic once it has the books, not before: until then the one it replaces
-/// serves them and it does not (RS018).
-#[tokio::test]
-async fn the_library_opens_after_the_first_reconcile_with_its_books_mounted() {
+/// Runs the loop until `library` opens, with an indexer that notes, each time it is asked, whether
+/// the instance was already taking traffic.
+async fn opened_by<F: ContentFetcher + 'static>(
+    sync: ContentSync<FakeRegistry, F>,
+    library: &LibraryGate,
+    trigger: &SyncTrigger,
+) -> Vec<bool> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let index = {
+        let (seen, library) = (Arc::clone(&seen), library.clone());
+        move || {
+            let (seen, library) = (Arc::clone(&seen), library.clone());
+            async move {
+                // Long enough that an instance which does not wait for its index is caught.
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                seen.lock().unwrap().push(library.is_open());
+            }
+        }
+    };
+    let running = run_content_sync(
+        sync,
+        Duration::from_mins(1),
+        Arc::clone(trigger),
+        library.clone(),
+        index,
+    );
+    let opened = async {
+        while !library.is_open() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! { () = running => {}, () = opened => {} }
+    seen.lock().unwrap().clone()
+}
+
+/// An instance takes traffic once it has the books and their index, not before: until then the one
+/// it replaces serves them, and here the first reader would wait for the index (RS018).
+#[tokio::test(start_paused = true)]
+async fn the_library_opens_once_its_books_are_mounted_and_indexed() {
     let cache = tempfile::tempdir().unwrap();
     let registry = Arc::new(FakeRegistry::with(record(&["programming-languages"])));
     let fetcher = Arc::new(FakeFetcher::new(
@@ -665,20 +701,44 @@ async fn the_library_opens_after_the_first_reconcile_with_its_books_mounted() {
         guide_archive("java", "FROM THE SATELLITE"),
     ));
     let library = LibraryGate::shut_for(Duration::from_mins(3));
-    let sync = sync_over(&registry, &fetcher, cache.path()).opening(library.clone());
 
-    // A database that is away for a moment says nothing about which books there are.
+    let sync = sync_over(&registry, &fetcher, cache.path());
+    let open_while_indexing = opened_by(sync, &library, &SyncTrigger::default()).await;
+
+    assert_eq!(open_while_indexing, [false]);
+    assert!(cache.path().join("java-guide/current/book.json").exists());
+}
+
+/// A database that is away for a moment says nothing about which books there are.
+#[tokio::test(start_paused = true)]
+async fn a_registry_that_cannot_be_read_does_not_open_the_library() {
+    let cache = tempfile::tempdir().unwrap();
+    let registry = Arc::new(FakeRegistry::with(record(&["programming-languages"])));
     registry.down.store(true, std::sync::atomic::Ordering::Relaxed);
-    sync.tick().await;
-    assert!(!library.is_open());
+    let fetcher = Arc::new(FakeFetcher::new(
+        "sha1",
+        guide_archive("java", "FROM THE SATELLITE"),
+    ));
+    let library = LibraryGate::shut_for(Duration::from_mins(3));
+    let sync = sync_over(&registry, &fetcher, cache.path());
+    let back = async {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert!(!library.is_open());
+        registry.down.store(false, std::sync::atomic::Ordering::Relaxed);
+    };
 
-    registry.down.store(false, std::sync::atomic::Ordering::Relaxed);
-    assert_eq!(sync.tick().await, 1);
-    assert!(library.is_open());
+    let trigger = SyncTrigger::default();
+    let (open_while_indexing, ()) = tokio::join!(opened_by(sync, &library, &trigger), back);
+
+    assert_eq!(
+        open_while_indexing,
+        [false, false],
+        "it opened on the second tick"
+    );
 }
 
 /// One book that cannot be fetched is an absent book. It must not keep the others from readers.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_source_that_fails_does_not_keep_the_library_shut() {
     struct Broken;
     impl ContentFetcher for Broken {
@@ -689,9 +749,9 @@ async fn a_source_that_fails_does_not_keep_the_library_shut() {
     let cache = tempfile::tempdir().unwrap();
     let registry = Arc::new(FakeRegistry::with(record(&["programming-languages"])));
     let library = LibraryGate::shut_for(Duration::from_mins(3));
-    let sync = sync_over(&registry, &Arc::new(Broken), cache.path()).opening(library.clone());
 
-    sync.tick().await;
+    let sync = sync_over(&registry, &Arc::new(Broken), cache.path());
+    let open_while_indexing = opened_by(sync, &library, &SyncTrigger::default()).await;
 
-    assert!(library.is_open());
+    assert_eq!(open_while_indexing, [false], "one tick was enough");
 }

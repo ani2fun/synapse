@@ -187,6 +187,22 @@ async fn index_rebuilds_only_when_the_version_moves() {
     assert_eq!(service.repo.loads.load(Ordering::SeqCst), 2);
 }
 
+/// A deploy and a push each used to make one reader wait while the whole library was indexed. The
+/// sync loop does it now, and a refresh with nothing new to index costs no walk.
+#[tokio::test]
+async fn after_a_refresh_no_reader_builds_the_index() {
+    let service = CatalogService::new(fixture());
+    service.refresh().await;
+    service.index(&Viewer::Anonymous).await.unwrap();
+    assert_eq!(service.repo.loads.load(Ordering::SeqCst), 1);
+
+    service.repo.bump_version("v2");
+    service.refresh().await;
+    service.refresh().await;
+    service.index(&Viewer::Anonymous).await.unwrap();
+    assert_eq!(service.repo.loads.load(Ordering::SeqCst), 2);
+}
+
 /// A version that fails to build leaves readers on the last good catalog, and is walked once,
 /// not once per request.
 #[tokio::test]
