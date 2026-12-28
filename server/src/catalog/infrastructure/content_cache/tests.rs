@@ -220,3 +220,41 @@ fn publishing_a_new_commit_moves_the_content_version() {
         "a landed commit must move the version, or the catalog cache never rebuilds"
     );
 }
+
+/// A file the archive left out joins the commit it belongs to, its folder included.
+#[test]
+fn a_file_added_later_is_part_of_the_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = ContentCache::new(tmp.path());
+    cache
+        .publish("guide", "sha1", &archive(&[("w/book.json", "{}")]))
+        .unwrap();
+    let sound = SpooledArchive::from_bytes(tmp.path(), b"sound").unwrap();
+
+    assert!(!cache.has_file("guide", "sha1", "01-a/_assets/x.mp3"));
+    cache
+        .add_file("guide", "sha1", "01-a/_assets/x.mp3", &sound)
+        .unwrap();
+
+    assert!(cache.has_file("guide", "sha1", "01-a/_assets/x.mp3"));
+    let served = cache.checkout_of("guide").join("01-a/_assets/x.mp3");
+    assert_eq!(fs::read(served).unwrap(), b"sound");
+}
+
+#[test]
+fn a_file_cannot_be_added_outside_its_commit_or_to_one_that_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = ContentCache::new(tmp.path());
+    cache
+        .publish("guide", "sha1", &archive(&[("w/book.json", "{}")]))
+        .unwrap();
+    let sound = SpooledArchive::from_bytes(tmp.path(), b"sound").unwrap();
+
+    assert!(cache.add_file("guide", "sha1", "../sha2/x.mp3", &sound).is_err());
+    assert!(cache.add_file("guide", "sha0", "x.mp3", &sound).is_err());
+    assert!(!tmp.path().join("guide/sha2").exists());
+    assert!(
+        !tmp.path().join("guide/sha0").exists(),
+        "a replaced commit must stay gone"
+    );
+}

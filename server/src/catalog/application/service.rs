@@ -15,7 +15,7 @@ use crate::catalog::domain::catalog::{
 };
 use crate::catalog::domain::lesson::LessonContent;
 use crate::catalog::domain::search::{SearchHit, SearchIndex};
-use crate::catalog::domain::{frontmatter, merge, resolver, search, walker};
+use crate::catalog::domain::{frontmatter, lesson_assets, merge, resolver, search, walker};
 
 /// One content version's answers: the browsable tree and the searchable one.
 ///
@@ -138,6 +138,22 @@ impl<R: ContentRepository> CatalogService<R> {
                 walk.book_dirs.get(&book.slug)?.clone(),
             ))
         }))
+    }
+
+    /// Whether the lesson at this path plays `file`, a recording in the `_assets/` folder beside
+    /// it. Asked before a recording is fetched from the forge, so only names an author wrote can
+    /// cost a request. Gating is the caller's, as for [`Self::asset_home`].
+    pub async fn plays(&self, path: &[String], file: &str) -> Result<bool, ContentError> {
+        let walk = Arc::clone(&self.current().await?.walk);
+        let Some(lesson) = resolver::resolve_lesson(&walk.catalog, path)
+            .and_then(|(book, in_book_path, _)| walk.lesson_files.get(&book.slug)?.get(&in_book_path))
+        else {
+            return Ok(false);
+        };
+        let source = self.repo.read_lesson(&lesson.source_id, &lesson.path).await?;
+        Ok(lesson_assets::local_recording_refs(&source)
+            .iter()
+            .any(|named| named == file))
     }
 
     /// The browsable index (cached per content version), minus every book this viewer may not

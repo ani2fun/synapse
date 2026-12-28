@@ -11,7 +11,8 @@
 //!   subfolder whose name does not start with `_` or `.`, so `![…](_assets/shot.png)` in a lesson
 //!   renders from the file beside it.
 //! - Recordings (ADR-RS016): an `.mp3` and its `.timings.json`, in the same places. A single
-//!   `Range` is honoured, because a player seeks by asking for one.
+//!   `Range` is honoured, because a player seeks by asking for one. One that the repository left
+//!   out of its archive is fetched when it is first asked for (ADR-RS017).
 //!
 //! Everything else under `_assets/` stays unpublished: diagram sources (`_diagrams/`), a `.d2`
 //! file beside a screenshot, any other file.
@@ -34,11 +35,12 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use crate::catalog::application::{Audiences, Viewer};
+use crate::catalog::application::{Audiences, FetchError, Viewer};
 use crate::catalog::domain::lesson_assets::{is_public_image, is_public_recording};
 use crate::catalog::http::routes::LiveCatalogService;
-use crate::catalog::infrastructure::MountedSources;
+use crate::catalog::infrastructure::{MountedSources, RemoteRecordings, SourceRoot};
 use crate::identity::http::{LiveIdentityService, optional_user};
+use crate::platform::blocking::run_blocking;
 use crate::platform::file_body;
 use crate::platform::simulator_routes::content_type_of;
 
@@ -54,6 +56,8 @@ pub struct ContentAssetRoutes {
     sources: MountedSources,
     audiences: Audiences,
     identity: Arc<LiveIdentityService>,
+    /// `None` where nothing is fetched: every recording is on disk or does not exist.
+    recordings: Option<Arc<RemoteRecordings>>,
 }
 
 impl ContentAssetRoutes {
@@ -64,13 +68,32 @@ impl ContentAssetRoutes {
         sources: MountedSources,
         audiences: Audiences,
         identity: Arc<LiveIdentityService>,
+        recordings: Option<Arc<RemoteRecordings>>,
     ) -> Self {
         Self {
             catalog,
             sources,
             audiences,
             identity,
+            recordings,
         }
+    }
+
+    /// Fetch a recording that is not on disk, if the lesson at `slugs` plays it.
+    async fn fetch_recording(
+        &self,
+        source: &SourceRoot,
+        slugs: &[String],
+        folder: &str,
+        file: &str,
+    ) -> Result<(), FetchError> {
+        let absent = || FetchError::NotFound(file.to_owned());
+        let recordings = self.recordings.as_ref().ok_or_else(absent)?;
+        if !self.catalog.plays(slugs, file).await.unwrap_or(false) {
+            return Err(absent());
+        }
+        let path = format!("{folder}/_assets/{file}");
+        recordings.land(source, path.trim_start_matches('/')).await
     }
 
     pub fn routes(&self) -> Router {
@@ -184,18 +207,33 @@ async fn content_asset(
         PUBLIC_CACHE
     };
 
-    let Some(root) = state
+    let Some(source) = state
         .sources
         .snapshot()
         .into_iter()
         .find(|source| source.id == source_id)
-        .map(|source| source.root)
     else {
         return miss();
     };
-    let assets: PathBuf = root.join(&folder).join("_assets");
-    let file = file.to_owned();
-    let resolved = crate::platform::blocking::run_blocking(move || resolve_in(&assets, &file, kind)).await;
+    let find = || {
+        let (assets, file) = (source.root.join(&folder).join("_assets"), file.to_owned());
+        run_blocking(move || resolve_in(&assets, &file, kind))
+    };
+    let mut resolved = find().await;
+    if resolved.is_none() && is_public_recording(file) {
+        match state.fetch_recording(&source, &slugs, &folder, file).await {
+            Ok(()) => resolved = find().await,
+            Err(FetchError::NotFound(_)) => {}
+            // It exists, or may: say "not now" rather than "no such file".
+            Err(_) => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(header::CACHE_CONTROL, MISS_CACHE)],
+                )
+                    .into_response();
+            }
+        }
+    }
     match resolved {
         Some(Resolved::File(path, total, content_type)) => {
             let range = headers

@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
@@ -234,4 +234,66 @@ async fn an_empty_head_is_malformed_rather_than_an_empty_sha() {
         .unwrap_err();
 
     assert!(matches!(error, FetchError::Malformed(_)), "{error:?}");
+}
+
+fn file_returns(name: &str, body: &[u8]) -> Mock {
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/{REPO}/contents/{name}")))
+        .and(query_param("ref", SHA))
+        .and(header("accept", "application/vnd.github.raw+json"))
+        .and(header("authorization", "Bearer ghp_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(body.to_vec()))
+}
+
+/// One file is asked for at the commit being served, as raw bytes, and spooled like an archive.
+#[tokio::test]
+async fn a_file_is_fetched_at_the_exact_commit_and_deleted_once_dropped() {
+    let server = MockServer::start().await;
+    file_returns("01-basics/_assets/intro.mp3", b"sound")
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+
+    let file = GitHubFetcher::at(server.uri(), "ghp_token", dir.path())
+        .file(REPO, SHA, "01-basics/_assets/intro.mp3")
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read(file.path()).unwrap(), b"sound");
+    drop(file);
+    assert_eq!(spooled(dir.path()), Vec::<std::path::PathBuf>::new());
+}
+
+/// `#` and `?` would end the path, and `%` would be read as an escape.
+#[tokio::test]
+async fn a_file_name_is_escaped_into_the_path() {
+    let server = MockServer::start().await;
+    file_returns("_assets/a%20b%23c%3Fd%25.mp3", b"sound")
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+
+    let file = GitHubFetcher::at(server.uri(), "ghp_token", dir.path())
+        .file(REPO, SHA, "_assets/a b#c?d%.mp3")
+        .await;
+
+    assert!(file.is_ok(), "{file:?}");
+}
+
+#[tokio::test]
+async fn a_file_over_the_cap_is_refused_and_leaves_nothing_behind() {
+    let server = MockServer::start().await;
+    file_returns("_assets/long.mp3", &[7u8; 4096])
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+
+    let error = GitHubFetcher::at(server.uri(), "ghp_token", dir.path())
+        .capped_at(1024)
+        .file(REPO, SHA, "_assets/long.mp3")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, FetchError::TooLarge { .. }), "{error:?}");
+    assert_eq!(spooled(dir.path()), Vec::<std::path::PathBuf>::new());
 }

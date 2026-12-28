@@ -12,7 +12,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use synapse_shared::api::{HealthStatus, Readiness};
 
-use crate::platform::health::{self, ReadinessProbe};
+use crate::platform::health::{self, LibraryGate, ReadinessProbe};
 
 /// How long `/api/ready` waits for the database before it reports it down.
 ///
@@ -21,12 +21,19 @@ use crate::platform::health::{self, ReadinessProbe};
 /// no answer, and takes the instance out of rotation for the very outage this route rides out.
 const PING_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// What `/api/ready` asks.
+#[derive(Clone)]
+pub(crate) struct ReadyState {
+    database: Arc<dyn ReadinessProbe>,
+    library: LibraryGate,
+}
+
 /// The context's route table, merged into the app router by `lib.rs`.
-pub fn routes(readiness: Arc<dyn ReadinessProbe>) -> Router {
+pub fn routes(database: Arc<dyn ReadinessProbe>, library: LibraryGate) -> Router {
     Router::new()
         .route("/api/health", get(get_health))
         .route("/api/ready", get(get_ready))
-        .with_state(readiness)
+        .with_state(ReadyState { database, library })
 }
 
 /// Liveness check — 200 while the server is up. Point the orchestrator's `livenessProbe` HERE,
@@ -43,19 +50,23 @@ pub(crate) async fn get_health() -> Json<HealthStatus> {
     Json(health::status())
 }
 
-/// Readiness check — 200 whenever the server answers, with the database's state in the body
-/// (RS014). A database outage costs submissions, progress and notes, but every lesson still
-/// reads from disk: taking the only instance out of rotation for it would turn that into a 404
-/// on every page. The failure reason goes to the log ONLY; store errors name hosts and users.
+/// Readiness check — 503 until the registered books have been fetched once (RS018), and 200 from
+/// then on, with the database's state in the body (RS014). A database outage costs submissions,
+/// progress and notes, but every lesson still reads from disk: taking the only instance out of
+/// rotation for it would turn that into a 404 on every page. The failure reason goes to the log
+/// ONLY; store errors name hosts and users.
 #[utoipa::path(
     get,
     path = "/api/ready",
     operation_id = "getReady",
-    responses((status = 200, description = "In rotation; `degraded` while the database is unreachable", body = Readiness))
+    responses(
+        (status = 200, description = "In rotation; `degraded` while the database is unreachable", body = Readiness),
+        (status = 503, description = "Not in rotation yet: `loading` the registered books", body = Readiness)
+    )
 )]
-pub(crate) async fn get_ready(State(probe): State<Arc<dyn ReadinessProbe>>) -> (StatusCode, Json<Readiness>) {
+pub(crate) async fn get_ready(State(ready): State<ReadyState>) -> (StatusCode, Json<Readiness>) {
     tracing::debug!("GET /api/ready");
-    let ping = tokio::time::timeout(PING_TIMEOUT, probe.ping())
+    let ping = tokio::time::timeout(PING_TIMEOUT, ready.database.ping())
         .await
         .unwrap_or_else(|_| Err(format!("no answer within {PING_TIMEOUT:?}")));
     let (status, database) = match ping {
@@ -65,8 +76,13 @@ pub(crate) async fn get_ready(State(probe): State<Arc<dyn ReadinessProbe>>) -> (
             ("degraded", "down")
         }
     };
+    let (code, status) = if ready.library.is_open() {
+        (StatusCode::OK, status)
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "loading")
+    };
     (
-        StatusCode::OK,
+        code,
         Json(Readiness {
             status: status.to_owned(),
             database: database.to_owned(),

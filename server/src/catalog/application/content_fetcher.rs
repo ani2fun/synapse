@@ -18,7 +18,7 @@ pub enum Fetched {
     Archive { sha: String, archive: SpooledArchive },
 }
 
-/// A fetched archive, on disk, deleted when this is dropped.
+/// A fetched archive, or one fetched file, on disk; deleted when this is dropped.
 ///
 /// On disk rather than in a `Vec` because an archive's size is the repository's to decide, not
 /// this process's: a book that carries its own images runs to hundreds of MB, and the app

@@ -22,7 +22,7 @@ use std::path::{Component, Path, PathBuf};
 
 use flate2::read::GzDecoder;
 
-use crate::catalog::application::FetchError;
+use crate::catalog::application::{FetchError, SpooledArchive};
 
 /// Refusal thresholds. A prose book is a few MB; a book that carries its own images is hundreds
 /// (dsa-helmsman: ~800 MB in ~15k files). Unpacking streams entry by entry, so these bound the
@@ -83,6 +83,36 @@ impl ContentCache {
         replace_symlink(&commit_dir, &link)?;
         prune_other_commits(&source_dir, sha);
         Ok(link)
+    }
+
+    /// Whether commit `sha` of a source has a file at `path`.
+    #[must_use]
+    pub fn has_file(&self, source_id: &str, sha: &str, path: &str) -> bool {
+        safe_join(&self.root.join(source_id).join(sha), Path::new(path)).is_some_and(|file| file.is_file())
+    }
+
+    /// Add one file that commit `sha`'s archive left out. Renamed into place, so a reader finds
+    /// all of it or none of it. Refused once the commit is gone: a newer one has replaced it, and
+    /// writing would bring back a directory that nothing reads.
+    pub fn add_file(
+        &self,
+        source_id: &str,
+        sha: &str,
+        path: &str,
+        file: &SpooledArchive,
+    ) -> Result<(), FetchError> {
+        let commit_dir = self.root.join(source_id).join(sha);
+        if !commit_dir.is_dir() {
+            return Err(FetchError::Transport(format!(
+                "{source_id}: {sha} is no longer served"
+            )));
+        }
+        let target = safe_join(&commit_dir, Path::new(path))
+            .ok_or_else(|| FetchError::Malformed(format!("path escapes its checkout: {path}")))?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_failed(&e))?;
+        }
+        fs::rename(file.path(), &target).map_err(|e| io_failed(&e))
     }
 
     /// Drop a source's cache entirely — used when its registration goes away.

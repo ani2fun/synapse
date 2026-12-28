@@ -612,10 +612,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Readiness check — 200 whenever the server answers, with the database's state in the body
-         *     (RS014). A database outage costs submissions, progress and notes, but every lesson still
-         *     reads from disk: taking the only instance out of rotation for it would turn that into a 404
-         *     on every page. The failure reason goes to the log ONLY; store errors name hosts and users.
+         * Readiness check — 503 until the registered books have been fetched once (RS018), and 200 from
+         *     then on, with the database's state in the body (RS014). A database outage costs submissions,
+         *     progress and notes, but every lesson still reads from disk: taking the only instance out of
+         *     rotation for it would turn that into a 404 on every page. The failure reason goes to the log
+         *     ONLY; store errors name hosts and users.
          */
         get: operations["getReady"];
         put?: never;
@@ -1319,7 +1320,8 @@ export interface components {
              */
             database: string;
             /**
-             * @description `ready` while the database answers, `degraded` while it does not. Either way the
+             * @description `loading` until the registered books have been fetched once: not in rotation yet (RS018).
+             *     Then `ready` while the database answers, and `degraded` while it does not. Either way the
              *     instance stays in rotation: reading needs no database.
              * @example ready
              */
@@ -3481,6 +3483,15 @@ export interface operations {
         responses: {
             /** @description In rotation; `degraded` while the database is unreachable */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Readiness"];
+                };
+            };
+            /** @description Not in rotation yet: `loading` the registered books */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

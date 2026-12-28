@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use synapse_server::platform::health::ReadinessProbe;
+use synapse_server::platform::health::{LibraryGate, ReadinessProbe};
 use tower::ServiceExt;
 
 fn app() -> axum::Router {
@@ -93,7 +93,7 @@ impl ReadinessProbe for SilentDatabase {
 /// the 200 of a degraded instance is worth nothing unless it comes sooner than that.
 #[tokio::test(start_paused = true)]
 async fn readiness_answers_before_the_orchestrator_gives_up_on_it() {
-    let app = synapse_server::platform::http::routes(Arc::new(SilentDatabase));
+    let app = synapse_server::platform::http::routes(Arc::new(SilentDatabase), LibraryGate::opened());
     let asked = tokio::time::Instant::now();
 
     let answer = tokio::time::timeout(
@@ -113,6 +113,60 @@ async fn readiness_answers_before_the_orchestrator_gives_up_on_it() {
     let bytes = axum::body::to_bytes(answer.into_body(), 64 * 1024).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(json["database"], "down");
+}
+
+struct AnsweringDatabase;
+
+impl ReadinessProbe for AnsweringDatabase {
+    fn ping(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+async fn ready(library: &LibraryGate) -> (StatusCode, String) {
+    let res = synapse_server::platform::http::routes(Arc::new(AnsweringDatabase), library.clone())
+        .oneshot(Request::builder().uri("/api/ready").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 64 * 1024).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    (status, json["status"].as_str().unwrap().to_owned())
+}
+
+/// A new instance has none of the registered books at first. It must not replace the one that has
+/// them all until it does (RS018).
+#[tokio::test(start_paused = true)]
+async fn an_instance_is_not_ready_until_its_library_is_loaded() {
+    let library = LibraryGate::shut_for(Duration::from_mins(3));
+    let loading = (StatusCode::SERVICE_UNAVAILABLE, "loading".to_owned());
+    assert_eq!(ready(&library).await, loading);
+
+    library.open();
+    assert_eq!(ready(&library).await, (StatusCode::OK, "ready".to_owned()));
+}
+
+/// A forge that does not answer delays a deploy; it must not stop one, nor keep the only instance
+/// out of rotation for ever.
+#[tokio::test(start_paused = true)]
+async fn a_library_that_never_finishes_loading_is_waited_for_only_so_long() {
+    let library = LibraryGate::shut_for(Duration::from_mins(3));
+
+    tokio::time::advance(Duration::from_secs(179)).await;
+    assert_eq!(ready(&library).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(ready(&library).await, (StatusCode::OK, "ready".to_owned()));
+}
+
+/// Liveness ignores the library: restarting an instance that is still loading starts it over.
+#[tokio::test]
+async fn a_loading_instance_is_alive() {
+    let library = LibraryGate::shut_for(Duration::from_mins(3));
+    let res = synapse_server::platform::http::routes(Arc::new(AnsweringDatabase), library)
+        .oneshot(Request::builder().uri("/api/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
 }
 
 #[tokio::test]

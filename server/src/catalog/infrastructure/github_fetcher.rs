@@ -9,10 +9,11 @@
 //! token, one set of headers, one place where GitHub's error shapes are interpreted.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, RETRY_AFTER, USER_AGENT};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, Response, StatusCode, Url};
 use tokio::io::AsyncWriteExt;
 
 use crate::catalog::application::{ContentFetcher, FetchError, Fetched, SpooledArchive};
@@ -30,6 +31,12 @@ const ARCHIVE_TIMEOUT: Duration = Duration::from_mins(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The head lookup: one short answer, so a slow one is a failure rather than a reason to wait.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// One file of a commit. 100 MiB is the largest file GitHub stores outside LFS.
+const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// One file, body included. A reader is waiting, and the edge gives up on them at 100 s.
+const FILE_TIMEOUT: Duration = Duration::from_mins(1);
+/// Tells one spooled file from the next.
+static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 pub struct GitHubFetcher {
     client: Client,
@@ -41,6 +48,7 @@ pub struct GitHubFetcher {
     /// archive costs disk the cache already budgets for; never memory.
     spool: PathBuf,
     max_archive_bytes: u64,
+    max_file_bytes: u64,
 }
 
 impl GitHubFetcher {
@@ -60,6 +68,7 @@ impl GitHubFetcher {
             token: token.into(),
             spool: spool.into(),
             max_archive_bytes: MAX_ARCHIVE_BYTES,
+            max_file_bytes: MAX_FILE_BYTES,
         }
     }
 
@@ -67,6 +76,7 @@ impl GitHubFetcher {
     #[cfg(test)]
     fn capped_at(mut self, bytes: u64) -> Self {
         self.max_archive_bytes = bytes;
+        self.max_file_bytes = bytes;
         self
     }
 
@@ -112,35 +122,73 @@ impl GitHubFetcher {
             .send()
             .await
             .map_err(|e| FetchError::Transport(e.to_string()))?;
-        let mut response = check(response, &format!("{repo}@{sha}"))?;
-
-        // Streamed to disk with a running cap rather than `bytes()`: codeload does not always
-        // send a Content-Length, so a declared size cannot be trusted, and holding the body would
-        // let the repository decide how much memory this process uses. Adopted before the first
-        // write, so every early return below deletes the partial file.
-        let archive = SpooledArchive::adopt(spool_path(&self.spool, repo, sha));
-        let mut file = spool_file(archive.path()).await?;
-        let mut written: u64 = 0;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| FetchError::Transport(e.to_string()))?
-        {
-            written += chunk.len() as u64;
-            if written > self.max_archive_bytes {
-                return Err(FetchError::TooLarge {
-                    sha: sha.to_owned(),
-                    detail: format!(
-                        "{repo}: archive over {} MiB",
-                        self.max_archive_bytes / (1024 * 1024)
-                    ),
-                });
-            }
-            file.write_all(&chunk).await.map_err(|e| spool_failed(&e))?;
-        }
-        file.flush().await.map_err(|e| spool_failed(&e))?;
-        Ok(archive)
+        let response = check(response, &format!("{repo}@{sha}"))?;
+        let to = spool_path(&self.spool, repo, sha);
+        spool(response, to, self.max_archive_bytes, repo, sha).await
     }
+
+    /// One file as it is at commit `sha`, for what a repository leaves out of its archive.
+    pub async fn file(&self, repo: &str, sha: &str, path: &str) -> Result<SpooledArchive, FetchError> {
+        let url = self.contents_url(repo, sha, path)?;
+        let what = format!("{repo}@{sha}: {path}");
+        let response = self
+            .request(url.as_str(), "application/vnd.github.raw+json")
+            .timeout(FILE_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| FetchError::Transport(e.to_string()))?;
+        let response = check(response, &what)?;
+        // Numbered, not named after the file: two readers may be waiting for the same one.
+        let to = self.spool.join(format!(
+            ".file-{}-{}",
+            std::process::id(),
+            NEXT_FILE.fetch_add(1, Ordering::Relaxed)
+        ));
+        spool(response, to, self.max_file_bytes, &what, sha).await
+    }
+
+    /// Built segment by segment, so a space, a `#` or a `?` in a file name stays in the path.
+    fn contents_url(&self, repo: &str, sha: &str, path: &str) -> Result<Url, FetchError> {
+        let base = format!("{}/repos/{repo}/contents", self.api_base);
+        let mut url = Url::parse(&base).map_err(|e| FetchError::Malformed(format!("{base}: {e}")))?;
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments.extend(path.split('/'));
+        }
+        url.query_pairs_mut().append_pair("ref", sha);
+        Ok(url)
+    }
+}
+
+/// Stream a body to disk with a running cap, rather than `bytes()`: codeload does not always send
+/// a Content-Length, so a declared size cannot be trusted, and holding the body would let the
+/// repository decide how much memory this process uses. Adopted before the first write, so every
+/// early return deletes the partial file.
+async fn spool(
+    mut response: Response,
+    to: PathBuf,
+    cap: u64,
+    what: &str,
+    sha: &str,
+) -> Result<SpooledArchive, FetchError> {
+    let spooled = SpooledArchive::adopt(to);
+    let mut file = spool_file(spooled.path()).await?;
+    let mut written: u64 = 0;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| FetchError::Transport(e.to_string()))?
+    {
+        written += chunk.len() as u64;
+        if written > cap {
+            return Err(FetchError::TooLarge {
+                sha: sha.to_owned(),
+                detail: format!("{what}: over {} MiB", cap / (1024 * 1024)),
+            });
+        }
+        file.write_all(&chunk).await.map_err(|e| spool_failed(&e))?;
+    }
+    file.flush().await.map_err(|e| spool_failed(&e))?;
+    Ok(spooled)
 }
 
 impl ContentFetcher for GitHubFetcher {
@@ -172,7 +220,7 @@ async fn spool_file(path: &Path) -> Result<tokio::fs::File, FetchError> {
 }
 
 fn spool_failed(error: &std::io::Error) -> FetchError {
-    FetchError::Transport(format!("spooling the archive to disk: {error}"))
+    FetchError::Transport(format!("spooling to disk: {error}"))
 }
 
 /// Map GitHub's answer onto the registry's vocabulary. A rate limit carries its reset so the loop

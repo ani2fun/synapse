@@ -99,11 +99,16 @@ pub struct AppDeps<
     /// Who may read each mounted source — the same handle the catalog gates on, so `/media`
     /// refuses a private source's files to everyone the catalog refuses its prose to.
     pub audiences: catalog::application::Audiences,
+    /// Fetches a recording its repository left out of the archive, when a lesson first plays it
+    /// (RS017). `None` where no satellite is fetched.
+    pub recordings: Option<Arc<catalog::infrastructure::RemoteRecordings>>,
     /// The `d2-render` sidecar. `None` leaves `/api/synapse/d2` unmounted entirely.
     pub d2_render_url: Option<String>,
     /// Answers `/api/ready`: Postgres in the binary, the same lazy pool in ITs (which then
-    /// report 503 — the honest answer for a store that is not there).
+    /// report it down — the honest answer for a store that is not there).
     pub readiness: Arc<dyn platform::health::ReadinessProbe>,
+    /// Holds `/api/ready` at 503 until the registered books have been fetched once (RS018).
+    pub library: platform::health::LibraryGate,
     /// The coach: when disabled the chat route is never mounted — a structural 404.
     pub tutor: tutoring::http::TutorRoutesState<C>,
     /// In-app prose editing. `None` (`CONTENT_FORGE=off`) leaves the whole `/api/edits` surface
@@ -124,23 +129,25 @@ pub struct AppDeps<
 /// The file routes that read a mounted checkout directly: `/media`, `/simulators` and the
 /// lesson-local `/content-assets`. The gated ones share the live audiences with the catalog, so a
 /// source made private stops serving its files on the same tick as its prose.
-fn file_routes(
-    catalog: &Arc<catalog::http::routes::LiveCatalogService>,
-    mounted: catalog::infrastructure::MountedSources,
-    audiences: catalog::application::Audiences,
-    identity: &Arc<identity::http::LiveIdentityService>,
-) -> Router {
+fn file_routes<L, V, C>(deps: &AppDeps<L, V, C>) -> Router
+where
+    L: submission::application::SubmissionAllowlist + 'static,
+    V: insights::LessonViewStore + 'static,
+    C: tutoring::application::TutorClient + 'static,
+{
+    let (mounted, audiences) = (&deps.mounted, &deps.audiences);
     let media = platform::media_routes::MediaRoutes::mounted(
         mounted.clone(),
         audiences.clone(),
-        Arc::clone(identity),
+        Arc::clone(&deps.ident.identity),
     );
     let simulators = platform::simulator_routes::SimulatorRoutes::mounted(mounted.clone(), audiences.clone());
     let content_assets = platform::content_asset_routes::ContentAssetRoutes::mounted(
-        Arc::clone(catalog),
-        mounted,
-        audiences,
-        Arc::clone(identity),
+        Arc::clone(&deps.catalog),
+        mounted.clone(),
+        audiences.clone(),
+        Arc::clone(&deps.ident.identity),
+        deps.recordings.clone(),
     );
     Router::new()
         .merge(media.routes())
@@ -185,6 +192,7 @@ where
     V: insights::LessonViewStore + 'static,
     C: tutoring::application::TutorClient + 'static,
 {
+    let files = file_routes(&deps);
     let submissions = SubmissionRoutesState {
         submit: deps.submit,
         identity: Arc::clone(&deps.ident.identity),
@@ -203,7 +211,6 @@ where
         catalog: Arc::clone(&deps.catalog),
         site_url: deps.site_url.clone(),
     };
-    let files = file_routes(&deps.catalog, deps.mounted, deps.audiences, &deps.ident.identity);
     let security = platform::security_headers::SecurityHeaders::new(&deps.ident.issuer);
     let admin = submission::http::admin::AdminRoutesState {
         allowlist: deps.allowlist,
@@ -241,7 +248,7 @@ where
         identity: Arc::clone(&deps.ident.identity),
     };
     let api = Router::new()
-        .merge(platform::http::routes(deps.readiness))
+        .merge(platform::http::routes(deps.readiness, deps.library))
         .merge(catalog::http::routes(catalog_state))
         .merge(execution::http::routes(execution))
         .merge(submission::http::routes(submissions))

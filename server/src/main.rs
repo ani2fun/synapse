@@ -23,8 +23,8 @@ use synapse_server::catalog::domain::content_tree::PRIMARY_SOURCE_ID;
 use synapse_server::catalog::domain::merge::Placement;
 use synapse_server::catalog::http::admin::ContentSourceRoutesState;
 use synapse_server::catalog::infrastructure::{
-    ContentCache, ContentSync, FileSystemContentRepository, GitHubFetcher, MountOrder, MountedSources,
-    PostgresContentSources, SourceRoot, SyncTrigger, run_content_sync,
+    ContentCache, ContentSync, FIRST_SYNC_LIMIT, FileSystemContentRepository, GitHubFetcher, MountOrder,
+    MountedSources, PostgresContentSources, RemoteRecordings, SourceRoot, SyncTrigger, run_content_sync,
 };
 use synapse_server::execution::application::RunCodeService;
 use synapse_server::execution::infrastructure::GoJudgeRunner;
@@ -35,6 +35,7 @@ use synapse_server::identity::infrastructure::{JwksTokenVerifier, KeycloakAdminC
 use synapse_server::maintenance;
 use synapse_server::notes::PostgresNoteStore;
 use synapse_server::platform::admission::Admission;
+use synapse_server::platform::health::LibraryGate;
 use synapse_server::platform::rate_limiter::{RateLimitBucket, RateLimiter};
 use synapse_server::platform::readiness::PgReadiness;
 use synapse_server::progress::PostgresProblemProgress;
@@ -151,10 +152,12 @@ async fn main() -> anyhow::Result<()> {
         content_sources: Some(source_admin),
         astro_url: cfg.astro_url().map(str::to_owned),
         d2_render_url: cfg.d2_render_url().map(str::to_owned),
+        recordings: remote_recordings(&cfg),
         site_url: cfg.site_url,
         mounted: content.mounted.clone(),
         audiences: content.audiences.clone(),
         readiness,
+        library: content.library.clone(),
     });
     shutdown::serve(listener, app, shutdown::signal(), shutdown::DRAIN_LIMIT).await?;
     tracing::info!("drained — bye");
@@ -221,6 +224,9 @@ struct ContentHandles {
     /// Who may read each source. A local satellite declares its own readers in
     /// `SYNAPSE_LOCAL_SOURCES`; the registered ones arrive with each sync tick.
     audiences: Audiences,
+    /// Shut until the sync loop has been through the registry once; open from the start where no
+    /// loop runs.
+    library: LibraryGate,
 }
 
 impl ContentHandles {
@@ -259,6 +265,11 @@ impl ContentHandles {
             placements: Placements::default(),
             audiences: Audiences::pinned(audiences),
             pinned,
+            library: if cfg.content_sync_seconds > 0 {
+                LibraryGate::shut_for(FIRST_SYNC_LIMIT)
+            } else {
+                LibraryGate::opened()
+            },
         };
         handles.placements.publish(handles.pinned.placements().to_vec());
         Ok(handles)
@@ -267,6 +278,17 @@ impl ContentHandles {
     fn repository(&self, auto_reload: bool) -> FileSystemContentRepository {
         FileSystemContentRepository::mounted(self.mounted.clone(), auto_reload)
     }
+}
+
+/// What fetches a recording its repository left out of the archive (RS017). Writes into the same
+/// cache the sync loop unpacks into, so it is absent exactly when the loop is.
+fn remote_recordings(cfg: &synapse_server::config::AppConfig) -> Option<Arc<RemoteRecordings>> {
+    (cfg.content_sync_seconds > 0).then(|| {
+        Arc::new(RemoteRecordings::new(
+            GitHubFetcher::new(cfg.github_token.clone(), &cfg.content_cache),
+            ContentCache::new(&cfg.content_cache),
+        ))
+    })
 }
 
 /// The reconcile loop owns disk: it fetches registered satellites, unpacks them under the cache,
@@ -292,7 +314,8 @@ fn spawn_content_sync(
         // Pinned: the primary plus any LOCAL satellites. Neither is a registry row, so a reconcile
         // rebuilt from the registry alone would drop them — it has to be additive over these.
         content.pinned.clone(),
-    );
+    )
+    .opening(content.library.clone());
     tracing::info!(
         cache = %cfg.content_cache,
         interval_seconds = cfg.content_sync_seconds,

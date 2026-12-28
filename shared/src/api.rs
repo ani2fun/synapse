@@ -20,7 +20,8 @@ pub struct HealthStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Readiness {
-    /// `ready` while the database answers, `degraded` while it does not. Either way the
+    /// `loading` until the registered books have been fetched once: not in rotation yet (RS018).
+    /// Then `ready` while the database answers, and `degraded` while it does not. Either way the
     /// instance stays in rotation: reading needs no database.
     #[cfg_attr(feature = "openapi", schema(example = "ready"))]
     pub status: String,

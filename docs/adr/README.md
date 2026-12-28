@@ -18,9 +18,11 @@ ADR superseding it, never by silent edits.
 | [RS011](rs011-private-books.md) | Private books: a registered repository served to its reader list | accepted |
 | [RS012](rs012-lesson-local-assets.md) | A lesson's widgets live beside it, in `_assets/`, gated like the book | accepted |
 | [RS013](rs013-lesson-local-images.md) | A lesson's images live beside it, in `_assets/`, gated like the book | accepted |
-| [RS014](rs014-readiness-without-the-database.md) | Readiness does not depend on the database | accepted |
+| [RS014](rs014-readiness-without-the-database.md) | Readiness does not depend on the database | accepted, amended by RS018 |
 | [RS015](rs015-java-tracing-by-bytecode.md) | Java is traced by weaving bytecode, not by rewriting source | accepted |
 | [RS016](rs016-lesson-recordings.md) | A lesson's recordings live beside it, in `_assets/`, and play word by word | accepted |
+| [RS017](rs017-recordings-on-demand.md) | A recording is fetched when a lesson first plays it | accepted |
+| [RS018](rs018-ready-once-loaded.md) | An instance is ready once its library is loaded | accepted |
 
 For current behaviour, read the code and its tests — ADRs record the reasoning behind the shape,
 not a reference manual. Operational architecture (deployment, the scaling ladder) lives in

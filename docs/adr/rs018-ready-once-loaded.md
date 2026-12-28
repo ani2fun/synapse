@@ -1,0 +1,37 @@
+# RS018 — An instance is ready once its library is loaded
+
+**Status:** accepted · 2026-12-28 · amends RS014
+
+## Context
+
+A deploy starts a new pod beside the old one and stops the old one when the new one is ready. RS014
+made `/api/ready` answer 200 whenever the server answers, and a server answers within a second of
+starting. But the content cache is an `emptyDir`: the new pod has the primary checkout and none of
+the registered books. It downloads every one of them before it mounts any.
+
+So each deploy replaced an instance that had every book with one that had almost none. For between
+a quarter of a minute and a minute and a half, every registered book was a 404, on a site where
+nothing had failed. The CDN kept the short index a little longer still.
+
+## Decision
+
+**`/api/ready` answers 503, `{"status":"loading", …}`, until the sync loop has been through every
+registered source once. From then on RS014 holds unchanged.**
+
+- **Tried, not landed.** A source that cannot be fetched is an absent book, as it always was. It does
+  not keep the others from readers. A registry that cannot be read says nothing about which books
+  there are, so it does not count.
+- **For three minutes at most** (`FIRST_SYNC_LIMIT`). Then the instance is ready with what it has,
+  and says so at `warn`. An unreachable forge delays a deploy and does not stop it.
+- **It opens once and never shuts.** Synapse runs one instance, so one that left rotation later would
+  leave nothing in it. That is RS014's reason, and it still holds.
+- Liveness (`/api/health`) does not look at it: a restart would only start the download again.
+- Without a sync loop (`SYNAPSE_CONTENT_SYNC_SECONDS=0`) there is nothing to wait for.
+
+## Consequences
+
+- During a deploy the old instance serves every book until the new one has them. A deploy takes
+  longer by the length of one first sync.
+- A pod that starts with no old one beside it, after a node failure, now serves nothing until its
+  books are there, where it used to serve the primary checkout alone. That is a minute or so added
+  to an outage that has already happened, and never more than three.

@@ -27,6 +27,7 @@ use synapse_server::catalog::infrastructure::{
     ContentCache, ContentSync, FileSystemContentRepository, MountOrder, MountedSources, SourceRoot,
 };
 use synapse_server::identity::domain::Username;
+use synapse_server::platform::health::LibraryGate;
 
 // ── fakes ────────────────────────────────────────────────────────────────────
 
@@ -34,18 +35,24 @@ use synapse_server::identity::domain::Username;
 #[derive(Default)]
 struct FakeRegistry {
     rows: Mutex<Vec<ContentSourceRecord>>,
+    /// Answers every `list` with an error, as a database that is away does.
+    down: std::sync::atomic::AtomicBool,
 }
 
 impl FakeRegistry {
     fn with(record: ContentSourceRecord) -> Self {
         Self {
             rows: Mutex::new(vec![record]),
+            down: false.into(),
         }
     }
 }
 
 impl ContentSources for FakeRegistry {
     async fn list(&self) -> Result<Vec<ContentSourceRecord>, RegistryError> {
+        if self.down.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(RegistryError::StoreFailed("no answer".to_owned()));
+        }
         Ok(self.rows.lock().unwrap().clone())
     }
     async fn upsert(&self, _: &ContentSourceDraft) -> Result<ContentSourceRecord, RegistryError> {
@@ -645,4 +652,46 @@ async fn a_failing_source_waits_longer_each_time_and_a_requested_sync_asks_at_on
     sync.forgive();
     sync.tick().await;
     assert_eq!(*fetcher.0.lock().unwrap(), 5);
+}
+
+/// An instance takes traffic once it has the books, not before: until then the one it replaces
+/// serves them and it does not (RS018).
+#[tokio::test]
+async fn the_library_opens_after_the_first_reconcile_with_its_books_mounted() {
+    let cache = tempfile::tempdir().unwrap();
+    let registry = Arc::new(FakeRegistry::with(record(&["programming-languages"])));
+    let fetcher = Arc::new(FakeFetcher::new(
+        "sha1",
+        guide_archive("java", "FROM THE SATELLITE"),
+    ));
+    let library = LibraryGate::shut_for(Duration::from_mins(3));
+    let sync = sync_over(&registry, &fetcher, cache.path()).opening(library.clone());
+
+    // A database that is away for a moment says nothing about which books there are.
+    registry.down.store(true, std::sync::atomic::Ordering::Relaxed);
+    sync.tick().await;
+    assert!(!library.is_open());
+
+    registry.down.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(sync.tick().await, 1);
+    assert!(library.is_open());
+}
+
+/// One book that cannot be fetched is an absent book. It must not keep the others from readers.
+#[tokio::test]
+async fn a_source_that_fails_does_not_keep_the_library_shut() {
+    struct Broken;
+    impl ContentFetcher for Broken {
+        async fn fetch(&self, repo: &str, _: &str, _: Option<&str>) -> Result<Fetched, FetchError> {
+            Err(FetchError::NotFound(repo.to_owned()))
+        }
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let registry = Arc::new(FakeRegistry::with(record(&["programming-languages"])));
+    let library = LibraryGate::shut_for(Duration::from_mins(3));
+    let sync = sync_over(&registry, &Arc::new(Broken), cache.path()).opening(library.clone());
+
+    sync.tick().await;
+
+    assert!(library.is_open());
 }

@@ -131,8 +131,10 @@ where
         site_url: base.site_url,
         mounted: base.mounted,
         audiences: base.audiences,
+        recordings: base.recordings,
         d2_render_url: None,
         readiness: base.readiness,
+        library: base.library,
         authoring: base.authoring,
     })
 }
@@ -234,8 +236,10 @@ pub fn deps_with(
         // The single-checkout shape the binary boots with before any satellite lands.
         mounted: MountedSources::new(vec![SourceRoot::new(PRIMARY_SOURCE_ID, content_root)]),
         audiences: synapse_server::catalog::application::Audiences::default(),
+        recordings: None,
         d2_render_url: None,
         readiness,
+        library: synapse_server::platform::health::LibraryGate::opened(),
         authoring,
         content_sources: None,
         listen: None,

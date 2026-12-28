@@ -32,8 +32,14 @@ use crate::catalog::application::{
 use crate::catalog::infrastructure::content_cache::ContentCache;
 use crate::catalog::infrastructure::filesystem::{MountedSources, SourceRoot};
 use crate::catalog::infrastructure::mount_order::MountOrder;
+use crate::platform::health::LibraryGate;
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_mins(1);
+
+/// How long a new instance may stay out of rotation for its first reconcile, which downloads
+/// every registered book: about a minute for this library. Well under the ten minutes after which
+/// Kubernetes calls a rollout failed.
+pub const FIRST_SYNC_LIMIT: Duration = Duration::from_mins(3);
 
 /// Wakes the loop early. Registering a repository or fixing a typo in its grouping should show up
 /// now, not on the next tick — a minute of staring at a stale row is how someone concludes the
@@ -56,6 +62,8 @@ pub struct ContentSync<R, F> {
     /// Which sources are held back, and why. Internal state rather than a collaborator: it is
     /// derived entirely from failures this loop has already seen.
     throttle: Throttle,
+    /// Opened by the first reconcile that gets through the registry.
+    library: LibraryGate,
 }
 
 impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
@@ -77,7 +85,15 @@ impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
             audiences,
             pinned,
             throttle: Throttle::default(),
+            library: LibraryGate::opened(),
         }
+    }
+
+    /// Open `library` once every registered source has been tried and what landed is mounted.
+    #[must_use]
+    pub fn opening(mut self, library: LibraryGate) -> Self {
+        self.library = library;
+        self
     }
 
     /// Reconcile once. Returns the number of sources whose content moved, for the caller's log.
@@ -130,6 +146,9 @@ impl<R: ContentSources, F: ContentFetcher> ContentSync<R, F> {
         let (roots, placements) = order.into_parts();
         self.mounted.publish(roots);
         self.placements.publish(placements);
+        // Whether or not every source landed: one that cannot be fetched is an absent book, and
+        // must not hold back the others. An unreadable registry returned above, so it does.
+        self.library.open();
         landed
     }
 
