@@ -95,6 +95,10 @@ rm -rf web/node_modules/.vite/deps
 # videos sit in the checkout's _media/ untracked by git. It has no production registration until
 # the videos have object storage.
 #
+# french-grammar is PRIVATE, for ani2fun and gtaware (and the two dev-realm users). Commercial course
+# material again, but its recordings are small enough to live in the repository, each in the
+# `_assets/` folder beside its lesson (ADR-RS016).
+#
 # options-trading-guide is LOCAL ONLY for now: finished, but not yet in a repository or registered.
 # Its order is a placeholder until production gives it one.
 SATELLITES='[
@@ -109,6 +113,7 @@ SATELLITES='[
   {"id":"general","root":"../synapse-content-github/general","order":7},
   {"id":"learn-french","root":"../synapse-content-github/learn-french","order":10,"private":true,"readers":["ani2fun","tester","test1"]},
   {"id":"options-trading-guide","root":"../synapse-content-github/options-trading-guide","order":11},
+  {"id":"french-grammar","root":"../synapse-content-github/french-grammar","order":12,"private":true,"readers":["ani2fun","gtaware","tester","test1"]},
   {"id":"insight-earned","root":"../synapse-content-github/insight-earned","grouping":"study-notes","order":1,"private":true,"readers":["ani2fun","tester","test1"]}
 ]'
 export SYNAPSE_LOCAL_SOURCES="${SYNAPSE_LOCAL_SOURCES:-$SATELLITES}"
