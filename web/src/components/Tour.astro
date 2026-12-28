@@ -70,7 +70,7 @@ const SLIDES = [
 
 const LIB_CARDS = [
   { slug: "system-design-from-first-principles", thumb: "tour-lib__thumb--a", mark: "graph", name: "System Design", sub: "Distributed · Architecture" },
-  { slug: "dsa", thumb: "tour-lib__thumb--b", mark: "tree", name: "Data Structures & Algorithms", sub: "Python · Java" },
+  { slug: "from-bytes-to-backends", thumb: "tour-lib__thumb--b", mark: "server", name: "From Bytes to Backends", sub: "Java · JVM · Backend" },
   { slug: "low-level-design", thumb: "tour-lib__thumb--c", mark: "layers", name: "Low Level Design", sub: "OOP · SOLID · UML" },
   { slug: "python", thumb: "tour-lib__thumb--d", mark: "code", name: "Programming Languages", sub: "Python · Java · SQL" },
 ];
@@ -128,14 +128,11 @@ const CODE_LINES = [
                             <path d="M21 16.5 14.5 29.5 M27 16.5 33.5 29.5 M17 34h14" />
                           </>
                         )}
-                        {card.mark === "tree" && (
+                        {card.mark === "server" && (
                           <>
-                            <circle cx="24" cy="10" r="4.5" />
-                            <circle cx="13" cy="26" r="4.5" />
-                            <circle cx="35" cy="26" r="4.5" />
-                            <circle cx="8" cy="40" r="3.5" />
-                            <circle cx="18" cy="40" r="3.5" />
-                            <path d="M21 13.5 15.5 22.5 M27 13.5 32.5 22.5 M11.5 30 9 36.5 M15 30 17 36.5" />
+                            <rect x="8" y="8" width="32" height="14" rx="3" />
+                            <rect x="8" y="26" width="32" height="14" rx="3" />
+                            <path d="M15 15h.01 M15 33h.01 M22 15h11 M22 33h11" />
                           </>
                         )}
                         {card.mark === "layers" && (
