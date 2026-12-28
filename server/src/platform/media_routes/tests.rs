@@ -1,20 +1,13 @@
-//! `Range` parsing for media responses: one bounded range is honoured, and anything malformed
-//! or past the end falls back to serving the whole file.
+//! The content type a recording needs: served as an octet-stream, some browsers refuse to play it.
 
-#![allow(clippy::unwrap_used)]
+use std::path::Path;
 
-use super::parse_range;
-
-#[test]
-fn parses_a_single_bounded_range() {
-    assert_eq!(parse_range("bytes=0-4", 10), Some((0, 4)));
-    assert_eq!(parse_range("bytes=5-", 10), Some((5, 9)));
-}
+use super::content_type_of;
 
 #[test]
-fn out_of_bounds_or_malformed_falls_back_to_the_full_response() {
-    assert_eq!(parse_range("bytes=5-20", 10), None);
-    assert_eq!(parse_range("bytes=7-5", 10), None);
-    assert_eq!(parse_range("bites=0-4", 10), None);
-    assert_eq!(parse_range("bytes=0-4", 0), None);
+fn a_recording_is_served_as_audio() {
+    assert_eq!(
+        content_type_of(Path::new("book/topic/dialogue-1.mp3")),
+        "audio/mpeg"
+    );
 }

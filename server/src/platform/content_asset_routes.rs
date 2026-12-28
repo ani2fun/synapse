@@ -10,9 +10,11 @@
 //! - Images (ADR-RS013): an svg/png/webp/jpg/jpeg/gif file directly in `_assets/` or in a
 //!   subfolder whose name does not start with `_` or `.`, so `![…](_assets/shot.png)` in a lesson
 //!   renders from the file beside it.
+//! - Recordings (ADR-RS016): an `.mp3` and its `.timings.json`, in the same places. A single
+//!   `Range` is honoured, because a player seeks by asking for one.
 //!
 //! Everything else under `_assets/` stays unpublished: diagram sources (`_diagrams/`), a `.d2`
-//! file beside a screenshot, any non-image file.
+//! file beside a screenshot, any other file.
 //!
 //! Gated like `/media`: a file of a PRIVATE source goes only to that source's readers (401 to an
 //! anonymous caller, 403 to a signed-in one not on the list) and is sent `private, no-store`; the
@@ -33,7 +35,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
 use crate::catalog::application::{Audiences, Viewer};
-use crate::catalog::domain::lesson_assets::is_public_image;
+use crate::catalog::domain::lesson_assets::{is_public_image, is_public_recording};
 use crate::catalog::http::routes::LiveCatalogService;
 use crate::catalog::infrastructure::MountedSources;
 use crate::identity::http::{LiveIdentityService, optional_user};
@@ -83,12 +85,12 @@ impl ContentAssetRoutes {
 enum Kind {
     /// Inside `_simulators/`: any file, and directories by their `index.html`.
     Simulator,
-    /// An image file outside every `_` or `.` folder.
-    Image,
+    /// An image or a recording outside every `_` or `.` folder.
+    Media,
 }
 
 /// `{slug path}/_assets/{file}` → the two halves and what the file may be, or `None` when there is
-/// no `_assets` segment or the file is neither a simulator file nor a public image.
+/// no `_assets` segment or the file is neither a simulator file nor public media.
 fn split(rest: &str) -> Option<(Vec<String>, &str, Kind)> {
     let at = rest.find("/_assets/")?;
     let slugs: Vec<String> = rest[..at].split('/').map(ToOwned::to_owned).collect();
@@ -96,7 +98,7 @@ fn split(rest: &str) -> Option<(Vec<String>, &str, Kind)> {
     if let Some(inside) = file.strip_prefix(SERVED) {
         return (inside.is_empty() || inside.starts_with('/')).then_some((slugs, file, Kind::Simulator));
     }
-    is_public_image(file).then_some((slugs, file, Kind::Image))
+    (is_public_image(file) || is_public_recording(file)).then_some((slugs, file, Kind::Media))
 }
 
 enum Resolved {
@@ -107,11 +109,11 @@ enum Resolved {
 
 /// `file` inside `<folder>/_assets/`, guarded: the realpath of the target must stay under the
 /// realpath of the subtree its kind may read — `_assets/_simulators` for a simulator, `_assets`
-/// for an image — so a symlink cannot reach past it.
+/// for media — so a symlink cannot reach past it.
 fn resolve_in(assets: &Path, file: &str, kind: Kind) -> Option<Resolved> {
     let served = match kind {
         Kind::Simulator => assets.join(SERVED),
-        Kind::Image => assets.to_path_buf(),
+        Kind::Media => assets.to_path_buf(),
     };
     let served_real = served.canonicalize().ok()?;
     let target = assets.join(file.trim_end_matches('/')).canonicalize().ok()?;
@@ -119,7 +121,7 @@ fn resolve_in(assets: &Path, file: &str, kind: Kind) -> Option<Resolved> {
         return None;
     }
     let file_path = if target.is_dir() {
-        if kind == Kind::Image {
+        if kind == Kind::Media {
             return None;
         }
         // Relative script and style URLs resolve against the request path, so the directory
@@ -195,16 +197,29 @@ async fn content_asset(
     let file = file.to_owned();
     let resolved = crate::platform::blocking::run_blocking(move || resolve_in(&assets, &file, kind)).await;
     match resolved {
-        Some(Resolved::File(path, len, content_type)) => match file_body::streamed(&path, 0, len).await {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
+        Some(Resolved::File(path, total, content_type)) => {
+            let range = headers
+                .get(header::RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| file_body::parse_range(v, total));
+            let (start, len) = range.map_or((0, total), |(start, end)| (start, end - start + 1));
+            let Ok(body) = file_body::streamed(&path, start, len).await else {
+                return miss();
+            };
+            let mut response = Response::builder()
                 .header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
                 .header(header::CACHE_CONTROL, HeaderValue::from_static(cache))
-                .header(header::CONTENT_LENGTH, len)
+                .header(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"))
+                .header(header::CONTENT_LENGTH, len);
+            if let Some((start, end)) = range {
+                response = response
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
+            }
+            response
                 .body(body)
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
-            Err(_) => miss(),
-        },
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
         Some(Resolved::TrailingSlashRedirect) => {
             match HeaderValue::from_str(&format!("/content-assets/{rest}/")) {
                 Ok(location) => Response::builder()

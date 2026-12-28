@@ -173,11 +173,7 @@ fn check_lesson(path: &str, content: &str, sidecars: &Sidecars, findings: &mut V
 fn check_local_images(path: &str, content: &str, sidecars: &Sidecars, findings: &mut Vec<Finding>) {
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     for file in lesson_assets::local_image_refs(content) {
-        let expected = if folder.is_empty() {
-            format!("_assets/{file}")
-        } else {
-            format!("{folder}/_assets/{file}")
-        };
+        let expected = beside(folder, &file);
         if !lesson_assets::is_public_image(&file) {
             findings.push(Finding::error(
                 path,
@@ -192,6 +188,32 @@ fn check_local_images(path: &str, content: &str, sidecars: &Sidecars, findings: 
                 format!("image `_assets/{file}` has no file at {expected} — it renders broken"),
             ));
         }
+    }
+    for file in lesson_assets::local_recording_refs(content) {
+        let expected = beside(folder, &file);
+        if !lesson_assets::is_public_recording(&file) {
+            findings.push(Finding::error(
+                path,
+                format!(
+                    "recording `_assets/{file}` is never served — only .mp3 and .timings.json \
+                     files outside `_` and `.` folders are"
+                ),
+            ));
+        } else if !sidecars.asset_files.iter().any(|f| f == &expected) {
+            findings.push(Finding::error(
+                path,
+                format!("recording `_assets/{file}` has no file at {expected} — it does not play"),
+            ));
+        }
+    }
+}
+
+/// `file` in the `_assets/` folder beside a lesson in `folder`.
+fn beside(folder: &str, file: &str) -> String {
+    if folder.is_empty() {
+        format!("_assets/{file}")
+    } else {
+        format!("{folder}/_assets/{file}")
     }
 }
 

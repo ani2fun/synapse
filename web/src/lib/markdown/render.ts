@@ -154,7 +154,7 @@ function frameSequenceTransform() {
 }
 
 export interface RenderOptions {
-  /** The page's slug path (`/synapse/{slug path}`), which lesson-local images resolve against. */
+  /** The page's slug path (`/synapse/{slug path}`), which lesson-local files resolve against. */
   readonly slugPath?: string;
 }
 
@@ -174,9 +174,18 @@ export function localImageUrl(url: string, slugPath: string | undefined): string
   return m ? `/content-assets/${slugPath}/${m[1]}` : url;
 }
 
-function lessonLocalImages(slugPath: string | undefined) {
-  const walk = (node: { type: string; url?: string; children?: unknown[] }): void => {
+/**
+ * Lesson-local recordings (ADR-RS016) are authored as raw HTML, so their paths are rewritten in the
+ * tag's own text: an `<audio>`'s `src`, and the `data-timings` of the transcript around it.
+ */
+const LOCAL_RECORDING = /(<audio\b[^>]*?\ssrc=|<div\b[^>]*?\sdata-timings=)"([^"]*)"/g;
+
+function lessonLocalMedia(slugPath: string | undefined) {
+  const walk = (node: { type: string; url?: string; value?: string; children?: unknown[] }): void => {
     if (node.type === "image" && typeof node.url === "string") node.url = localImageUrl(node.url, slugPath);
+    if (node.type === "html" && typeof node.value === "string") {
+      node.value = node.value.replace(LOCAL_RECORDING, (_, tag, url) => `${tag}"${localImageUrl(url, slugPath)}"`);
+    }
     for (const child of node.children ?? []) walk(child as typeof node);
   };
   return () => (tree: Root) => {
@@ -434,7 +443,7 @@ export async function renderLesson(raw: string, opts: RenderOptions = {}): Promi
     .use(remarkParse)
     .use(remarkGfm)
     .use(d2Transform) // parse-time d2 → SVG placeholders (before rehype; no-op without a d2 fence)
-    .use(lessonLocalImages(opts.slugPath)) // `_assets/…` image → its /content-assets URL
+    .use(lessonLocalMedia(opts.slugPath)) // `_assets/…` image or recording → its /content-assets URL
     .use(frameSequenceTransform) // frame-image runs → ONE stepping figure (no-op without images)
     .use(mermaidOrdinals) // number the mermaid fences, so a figure can name the one it came from
     .use(remarkRehype, {

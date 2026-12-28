@@ -72,6 +72,8 @@ export async function hydratePreview(body: HTMLElement): Promise<void> {
     { hydrateExercises },
     { hydrateDiagrams },
     { hydrateSimulators },
+    { hydrateAudioTranscripts },
+    { hydrateGlosses },
     { hydrateWorkbenches },
     { hydratePractices },
   ] = await Promise.all([
@@ -79,6 +81,8 @@ export async function hydratePreview(body: HTMLElement): Promise<void> {
     import("../widgets/Exercise"),
     import("../widgets/Diagrams"),
     import("../widgets/Simulator"),
+    import("../widgets/AudioTranscript"),
+    import("../widgets/Gloss"),
     import("../workbench"),
     import("../practice"),
   ]);
@@ -87,6 +91,8 @@ export async function hydratePreview(body: HTMLElement): Promise<void> {
   hydrateExercises(body);
   hydrateDiagrams(body);
   hydrateSimulators(body);
+  hydrateAudioTranscripts(body);
+  hydrateGlosses(body);
   hydrateWorkbenches(body);
   hydratePractices(body);
   // The "Try in Editor" modal is a body-mounted singleton — a fence-group button in the preview
