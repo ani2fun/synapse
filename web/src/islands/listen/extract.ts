@@ -20,11 +20,13 @@ const BLOCK = "h1, h2, h3, h4, h5, h6, p, li, blockquote, dt, dd, figcaption";
 /**
  * Everything whose text must never be read. A new kind of embedded block is one line here.
  * Tables are skipped: in these lessons they are mostly query results, and a grid read aloud cell
- * by cell is noise rather than prose.
+ * by cell is noise rather than prose. A fold's title is a control: outside a list it is in no block,
+ * so it was never read, but inside one it would pass for text of the item.
  */
 export const SKIP = [
   "pre",
   "table",
+  "summary",
   ".workbench",
   ".fence-group",
   ".d2-block",

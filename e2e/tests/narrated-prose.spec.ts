@@ -44,10 +44,19 @@ test("a line in a closed fold is shown on the summary, and in place once it is o
   await page.getByRole("button", { name: "Play" }).click();
   await seek(page, 7.6);
   await expect.poll(() => saying(page)).toBe("What the narrator says");
-  await expect(page.locator(".audio-transcript details")).not.toHaveAttribute("open", /.*/);
-  await page.locator(".audio-transcript summary").click();
+  await expect(page.locator(".audio-transcript details").last()).not.toHaveAttribute("open", /.*/);
+  await page.locator(".audio-transcript summary").last().click();
   await seek(page, 8.1);
   await expect.poll(() => saying(page)).toBe("the");
+});
+
+test("the title of a fold inside a list item is not a line of its own", async ({ page }) => {
+  await page.getByRole("button", { name: "Play" }).click();
+  await seek(page, 6.3);
+  await expect.poll(() => saying(page)).toBe("A fold in the item");
+  await page.locator(".audio-transcript summary").first().click();
+  await seek(page, 6.7);
+  await expect.poll(() => saying(page)).toBe("hidden.");
 });
 
 test("Spoken text: underline marks the word with a line instead of a tint, and survives a reload", async ({ page }) => {
