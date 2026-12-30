@@ -49,3 +49,23 @@ test("a line in a closed fold is shown on the summary, and in place once it is o
   await seek(page, 8.1);
   await expect.poll(() => saying(page)).toBe("the");
 });
+
+test("Spoken text: underline marks the word with a line instead of a tint, and survives a reload", async ({ page }) => {
+  const mark = () =>
+    page.locator(".audio-transcript p", { hasText: "The first paragraph" }).evaluate((el) => {
+      const style = getComputedStyle(el, "::highlight(listen-now)");
+      return { line: style.textDecorationLine, tint: style.backgroundColor };
+    });
+  const clear = "rgba(0, 0, 0, 0)";
+  expect((await mark()).line).not.toContain("underline");
+  expect((await mark()).tint).not.toBe(clear);
+
+  await page.locator(".reader-menu-fab").click();
+  await page.locator(".reader-menu [role=menuitem]", { hasText: "Themes & Settings" }).click();
+  await page.locator(".reader-settings__opt", { hasText: "Underline" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-reader-spoken", "underline");
+  expect(await mark()).toEqual({ line: "underline", tint: clear });
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-reader-spoken", "underline");
+});

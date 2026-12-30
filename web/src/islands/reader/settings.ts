@@ -1,7 +1,7 @@
 import * as log from "../../lib/log";
-// The reader menu's "Themes & Settings" view: the light/dark theme plus the five reading
-// preferences — the type family as a grid of faces, size / leading / width as sliders, scrolling
-// as a segmented control. The pure parse/serialize/applyToHtml half of the preferences lives in
+// The reader menu's "Themes & Settings" view: the light/dark theme plus the six reading
+// preferences — the type family as a grid of faces, size / leading / width as sliders, scrolling and
+// the mark on spoken text as segmented controls. The pure parse/serialize/applyToHtml half of the preferences lives in
 // `lib/catalog/prefs.ts`, the family table in `lib/catalog/fonts.ts` and the theme in
 // `lib/theme.ts`; this file is only the editing UI, built when the view opens and torn down when
 // it closes.
@@ -14,6 +14,7 @@ import {
   LEADING,
   SCROLLS,
   SIZE,
+  SPOKEN,
   WIDTH,
   applyToHtml,
   clampTo,
@@ -275,6 +276,18 @@ export function buildSettings(onBack: () => void): SettingsView {
   );
   groups.push(scroll);
   el.append(scroll.group);
+
+  const spoken = segmented(
+    "Spoken text",
+    SPOKEN,
+    () => prefs.spoken,
+    (token) => {
+      commit({ ...prefs, spoken: token });
+      log.debug(`reader menu: prefs spoken → ${token}`);
+    },
+  );
+  groups.push(spoken);
+  el.append(spoken.group);
 
   const reset = document.createElement("button");
   reset.className = "reader-settings__reset";
