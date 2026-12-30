@@ -260,15 +260,17 @@ const LISTEN_GATED_TIP = LISTEN_ACCESS_TEXT;
                      the listen list still learns the feature exists and how to ask. islands/listen
                      makes it live for a listed reader and removes it when this deployment has no
                      speech engine. A button with no handler does nothing, so the gated default holds
-                     without JavaScript. -->
-                <span class="wb__tip listen-tip" data-listen-tip data-tip={LISTEN_GATED_TIP}>
-                  <button type="button" class="listen-header listen-header--gated" data-listen-header aria-disabled="true">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M11 5 6 9H2v6h4l5 4V5Z M15.5 8.5a5 5 0 0 1 0 7 M19 5a10 10 0 0 1 0 14" />
-                    </svg>
-                    Listen
-                  </button>
-                </span>
+                     without JavaScript. A narrated book (RS016) has recordings of its own, and none of this. -->
+                {!payload.book.narrated && (
+                  <span class="wb__tip listen-tip" data-listen-tip data-tip={LISTEN_GATED_TIP}>
+                    <button type="button" class="listen-header listen-header--gated" data-listen-header aria-disabled="true">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M11 5 6 9H2v6h4l5 4V5Z M15.5 8.5a5 5 0 0 1 0 7 M19 5a10 10 0 0 1 0 14" />
+                      </svg>
+                      Listen
+                    </button>
+                  </span>
+                )}
               </header>
 
               <article class="lesson-body synapse-prose" set:html={html} />
@@ -393,8 +395,9 @@ const LISTEN_GATED_TIP = LISTEN_ACCESS_TEXT;
           // problem-page editor surface is out of scope for v1.
           import("../../islands/authoring/editLink");
           // Read aloud: one config probe; everything else loads only for a reader on the listen
-          // list, so the lesson's eager budget pays for the probe alone.
-          import("../../islands/listen");
+          // list, so the lesson's eager budget pays for the probe alone. A narrated book has no
+          // Listen control, and so no selection popover either.
+          if (document.querySelector("[data-listen-tip]")) import("../../islands/listen");
         }
       </script>
     ) : null

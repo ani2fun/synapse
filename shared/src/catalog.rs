@@ -99,6 +99,10 @@ pub struct BookRefDto {
     pub slug: String,
     pub title: String,
     pub category_path: Vec<String>,
+    /// The book brings its own recordings, so its pages offer no speech on demand. Omitted when
+    /// false, like `BookDto::private`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub narrated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

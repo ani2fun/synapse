@@ -51,6 +51,11 @@ lesson with (`proseInRange` in `islands/listen/extract.ts`), so code, tables and
 over. A line may sit in a `<details>`, such as what the narrator says of a figure: while that is closed,
 the highlight rests on its summary, and nothing opens by itself. A dialogue is written as before.
 
+*Amended 2026-12-30 — a narrated book offers no speech on demand.* `"narrated": true` in `book.json`
+says the book brings its own recordings. Its pages then have no Listen button, and selecting text shows
+no "Listen / From here". The flag is the book's, not the page's: a page left without a recording, such
+as a French grammar table, is one the on-demand voice would read badly.
+
 ### The trust position
 
 Unchanged from RS013: a private book's recordings go to its reader list only, `private, no-store`.

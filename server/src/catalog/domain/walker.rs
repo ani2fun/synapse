@@ -361,6 +361,7 @@ fn build_book(
         estimated_reading_minutes: meta.estimated_reading_minutes,
         order: meta.order.or_else(|| dir_name.and_then(order_prefix)),
         category_path: category_path.to_vec(),
+        narrated: meta.narrated,
         entries,
     })
 }

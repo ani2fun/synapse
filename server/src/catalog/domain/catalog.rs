@@ -45,6 +45,8 @@ pub struct Book {
     pub order: Option<i32>,
     /// Slugs of the categories above this book (roots have `[]`).
     pub category_path: Vec<String>,
+    /// `book.json` says the book brings its own recordings (RS016).
+    pub narrated: bool,
     pub entries: Vec<BookEntry>,
 }
 

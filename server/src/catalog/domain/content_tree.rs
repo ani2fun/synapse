@@ -68,6 +68,9 @@ pub struct BookMeta {
     pub estimated_reading_minutes: Option<i32>,
     pub order: Option<i32>,
     pub slug: Option<String>,
+    /// The book brings its own recordings (RS016), so its pages offer no speech on demand.
+    #[serde(default)]
+    pub narrated: bool,
 }
 
 /// Decoded `category.json`.
