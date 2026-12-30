@@ -156,6 +156,7 @@ fn book_meta_propagates_and_fallbacks_humanize() {
         estimated_reading_minutes: Some(90),
         order: Some(2),
         slug: None,
+        narrated: true,
     };
     let result = walk(&[
         book_dir("02-grokking_dsa", meta, vec![file("a.md", "x")]),
@@ -175,6 +176,8 @@ fn book_meta_propagates_and_fallbacks_humanize() {
     assert_eq!(first.order, Some(1));
     assert_eq!(second.title, "Grokking DSA");
     assert_eq!(second.order, Some(2));
+    assert!(second.narrated, "book.json says so");
+    assert!(!first.narrated, "a book is not narrated unless it says so");
 }
 
 #[test]

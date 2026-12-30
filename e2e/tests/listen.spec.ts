@@ -10,6 +10,8 @@ import { expect, test } from "./fixtures";
 
 const ENGINE = (process.env.SYNAPSE_TTS_URL ?? "").trim() !== "";
 const LESSON = "/synapse/learn/smoke/intro";
+/** A lesson with no recording, in a book whose `book.json` says it is narrated. */
+const NARRATED_BOOK = "/synapse/programming-languages/java/first-steps/what-java-is";
 const PRIVATE_LESSON = "/synapse/programming-languages/insight-earned/notes/selection-sort";
 
 test.describe("no speech engine configured", () => {
@@ -69,6 +71,17 @@ test.describe("a speech engine configured", () => {
     // this proves a click that gets through anyway still starts nothing.
     await pop.getByRole("button", { name: "Listen to the selection" }).click({ force: true });
     await expect(page.locator("[data-listen-bar]"), "a gated click starts nothing").toHaveCount(0);
+  });
+
+  test("a narrated book offers no speech on demand, not even on a page without a recording", async ({ page }) => {
+    await page.goto(NARRATED_BOOK);
+    await expect(page.locator("article.lesson-body p").first()).toBeVisible();
+    await expect(page.locator("[data-listen-header]")).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    await page.locator("article.lesson-body p").first().selectText();
+    // The popover lands 200 ms after the selection settles; give it time to be wrong.
+    await page.waitForTimeout(600);
+    await expect(page.locator("[data-listen-pop]")).toHaveCount(0);
   });
 
   test("a private lesson keeps its Listen pill hidden until the lesson is open", async ({ page }) => {

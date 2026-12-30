@@ -88,6 +88,7 @@ pub fn to_payload(content: &LessonContent) -> LessonPayloadDto {
             slug: content.book.slug.clone(),
             title: content.book.title.clone(),
             category_path: content.book.category_path.clone(),
+            narrated: content.book.narrated,
         },
         lesson: lesson_dto(&content.lesson),
         frontmatter: LessonFrontmatterDto {

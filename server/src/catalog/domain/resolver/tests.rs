@@ -25,6 +25,7 @@ fn fixture() -> SynapseContentCatalog {
         estimated_reading_minutes: None,
         order: None,
         category_path: vec!["learn".to_owned()],
+        narrated: false,
         entries: vec![
             BookEntry::Lesson(lesson("intro")),
             BookEntry::Chapter {

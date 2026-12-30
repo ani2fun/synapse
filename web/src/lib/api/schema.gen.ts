@@ -889,6 +889,11 @@ export interface components {
         });
         BookRefDto: {
             categoryPath: string[];
+            /**
+             * @description The book brings its own recordings, so its pages offer no speech on demand. Omitted when
+             *     false, like `BookDto::private`.
+             */
+            narrated?: boolean;
             slug: string;
             title: string;
         };

@@ -361,9 +361,15 @@ async function render(
   // page. A public lesson gets it from the page script; this is the same island, one step later.
   await import("../chrome");
   // Read aloud: the same island a public lesson loads, now that there is prose to read. The pill
-  // stays hidden until here, so a reader refused the book is never offered to hear it.
-  root?.querySelector<HTMLElement>("[data-listen-tip]")?.removeAttribute("hidden");
-  await import("../listen");
+  // stays hidden until here, so a reader refused the book is never offered to hear it. A narrated
+  // book has recordings of its own (RS016), and offers no speech on demand beside them.
+  const tip = root?.querySelector<HTMLElement>("[data-listen-tip]");
+  if (payload.book.narrated) {
+    tip?.remove();
+  } else {
+    tip?.removeAttribute("hidden");
+    await import("../listen");
+  }
   await media;
   log.info(`private lesson rendered client-side: /synapse/${segments.join("/")}`);
 }
