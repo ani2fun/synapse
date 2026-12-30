@@ -45,6 +45,12 @@ beside it. The RS012 route serves them, gated like the book.**
   after ` | ` names the page the phrase links to.
 - Without JS, or without its timings, the page is still a dialogue with a plain player.
 
+*Amended 2026-12-30 — a page of ordinary prose can be narrated.* With `data-mode="prose"` on the
+wrapper, a line is any paragraph, list item or heading in it, by the rule the read-aloud player reads a
+lesson with (`proseInRange` in `islands/listen/extract.ts`), so code, tables and figures are passed
+over. A line may sit in a `<details>`, such as what the narrator says of a figure: while that is closed,
+the highlight rests on its summary, and nothing opens by itself. A dialogue is written as before.
+
 ### The trust position
 
 Unchanged from RS013: a private book's recordings go to its reader list only, `private, no-store`.
