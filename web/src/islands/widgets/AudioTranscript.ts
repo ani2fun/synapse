@@ -16,6 +16,11 @@
  * speaker is one line, and so is a heading (a recording can read its title aloud); they are matched
  * in order with the timings file's lines.
  *
+ * A narrated book has no speakers: with `data-mode="prose"` on the wrapper, every paragraph, list item
+ * and heading in it is a line, by the rule the read-aloud player reads a lesson with (`proseInRange`:
+ * code, tables and figures are not prose). A line can sit in a `<details>`, such as what the narrator
+ * says of a figure. While that is closed the highlight rests on its summary, and nothing opens by itself.
+ *
  * The prose is never rewrapped. Words are offsets into a line's text and are painted with CSS
  * Custom Highlights, the way the read-aloud player does it (`listen/follow.ts`, reused here), so
  * `d'**un** objet`, one spoken word across two DOM nodes, needs no special case.
@@ -27,7 +32,7 @@ import * as log from "../../lib/log";
 import { mediaText } from "../../lib/privateMedia";
 import * as storage from "../../lib/storage";
 import type { ProseBlock } from "../listen/extract";
-import { rangeOf } from "../listen/extract";
+import { proseFrom, rangeOf } from "../listen/extract";
 import type { Follower } from "../listen/follow";
 import { follow } from "../listen/follow";
 import { clock, indexAt, parseTimings, seekTarget, sentencesOf, timedWords, type Timed } from "./transcript";
@@ -72,6 +77,24 @@ function spoken(p: HTMLElement, speaker: HTMLElement | null): ProseBlock {
     block.text += text.data;
   }
   return block;
+}
+
+/** What a wrapper asks to have followed: each line's text, and the bold name a dialogue's opens with. */
+function linesOf(root: HTMLElement): { block: ProseBlock; speaker: HTMLElement | null }[] {
+  if (root.dataset.mode === "prose") return proseFrom(root, root).map((block) => ({ block, speaker: null }));
+  return Array.from(root.querySelectorAll<HTMLElement>(":scope > p, :scope > h2, :scope > h3")).flatMap((p) => {
+    const speaker = speakerOf(p);
+    return speaker || p.tagName !== "P" ? [{ block: spoken(p, speaker), speaker }] : [];
+  });
+}
+
+/** The outermost closed `<details>` hiding `el` from the reader, or null when it is in view. */
+function foldOver(el: Element, root: HTMLElement): HTMLDetailsElement | null {
+  let shut: HTMLDetailsElement | null = null;
+  for (let at = el.closest("details"); at && root.contains(at); at = at.parentElement?.closest("details") ?? null) {
+    if (!at.open) shut = at;
+  }
+  return shut;
 }
 
 /** The word of `line` under (or right beside) a point on the page. */
@@ -154,6 +177,8 @@ function hydrate(root: HTMLElement): boolean {
 
   let lines: Line[] = [];
   let words: Placed[] = [];
+  /** The folds that hold lines, each standing in for its lines while it is closed. */
+  let folds: { details: HTMLDetailsElement; block: ProseBlock }[] = [];
   let follower: Follower | null = null;
   /** Where to start once the recording has loaded: a click can come before the file does. */
   let wanted: number | null = null;
@@ -169,15 +194,24 @@ function hydrate(root: HTMLElement): boolean {
   const paint = (): void => {
     ui.draw();
     const word = indexAt(words, audio.currentTime);
-    follower?.show(word < 0 ? null : word);
+    if (word < 0) {
+      follower?.show(null);
+      return;
+    }
+    const shut = folds.length > 0 ? foldOver(lines[words[word].line].block.element, root) : null;
+    const fold = shut ? folds.findIndex(({ details }) => details === shut) : -1;
+    follower?.show(fold < 0 ? word : words.length + fold); // a fold's span follows the words' (`refollow`)
   };
   /** Start following afresh, so a reader who had scrolled away is followed again. */
   const refollow = (): void => {
     follower?.dispose();
     ui.jump.hidden = true;
     follower = follow(
-      lines.map((line) => line.block),
-      words.map((w) => ({ text: "", block: w.line, start: w.start, end: w.end })),
+      [...lines, ...folds].map(({ block }) => block),
+      [
+        ...words.map((w) => ({ text: "", block: w.line, start: w.start, end: w.end })),
+        ...folds.map(({ block }, i) => ({ text: "", block: lines.length + i, start: 0, end: block.text.length })),
+      ],
       (away) => (ui.jump.hidden = !away),
     );
   };
@@ -263,27 +297,32 @@ function hydrate(root: HTMLElement): boolean {
   });
 
   const tie = (timings: number[][]): void => {
-    const blocks = Array.from(root.querySelectorAll<HTMLElement>(":scope > p, :scope > h2, :scope > h3"));
-    const found = blocks.flatMap((p) => {
-      const speaker = speakerOf(p);
-      return speaker || p.tagName !== "P" ? [{ p, speaker }] : [];
-    });
+    const found = linesOf(root);
     if (found.length !== timings.length) {
       log.warn(`transcript: ${found.length} lines but ${timings.length} timed; words are not clickable`);
       return;
     }
-    lines = found.map(({ p, speaker }, i) => {
-      const block = spoken(p, speaker);
+    lines = found.map(({ block }, i) => {
       const timed = timedWords(block.text, timings[i]);
       return { block, words: timed, sentences: sentencesOf(block.text, timed) };
     });
     words = lines.flatMap((line, i) => line.words.map((word) => ({ ...word, line: i })));
+    const stale = lines.filter((line, i) => line.words.length !== timings[i].length);
+    if (stale.length > 0) {
+      log.warn(`transcript: ${stale.length} line(s) edited since they were timed: ${stale[0].block.text.slice(0, 60)}`);
+    }
+    folds = Array.from(root.querySelectorAll("details"))
+      .filter((details) => lines.some(({ block }) => details.contains(block.element)))
+      .flatMap((details) => {
+        const summary = details.querySelector<HTMLElement>(":scope > summary");
+        return summary ? [{ details, block: spoken(summary, null) }] : [];
+      });
 
-    found.forEach(({ p, speaker }, i) => {
+    found.forEach(({ block: { element: p }, speaker }, i) => {
       const line = lines[i];
       if (line.words.length === 0) return;
       p.classList.add("transcript-line");
-      p.addEventListener("click", (event) => {
+      (p as HTMLElement).addEventListener("click", (event) => {
         if (event.target instanceof Element && event.target.closest("a, button")) return;
         if (document.getSelection()?.isCollapsed === false) return; // the end of a drag-select
         // The name is the way in to a line that opens with a linked phrase, whose click is taken.
@@ -299,10 +338,17 @@ function hydrate(root: HTMLElement): boolean {
     });
     const hint = document.createElement("p");
     hint.className = "transcript-hint not-prose";
-    hint.textContent = window.matchMedia("(hover: none)").matches
+    const tap = window.matchMedia("(hover: none)").matches;
+    if (root.dataset.mode === "prose") {
+      hint.textContent = `${tap ? "Tap" : "Click"} a word to hear the page from there.`;
+      root.prepend(hint);
+      log.info(`transcript: ${lines.length} lines, ${words.length} words tied to the recording`);
+      return;
+    }
+    hint.textContent = tap
       ? "Tap a word to hear it from there, or a name to hear the line. Tap an underlined phrase twice for its grammar."
       : "Click a word to hear it from there, or a name to hear the line. Click an underlined phrase for its grammar.";
-    found.find(({ speaker }) => speaker)?.p.before(hint);
+    found.find(({ speaker }) => speaker)?.block.element.before(hint);
     log.info(`transcript: ${lines.length} lines, ${words.length} words tied to the recording`);
   };
   void mediaText(timingsUrl)

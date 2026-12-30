@@ -7,9 +7,9 @@ import { DEFAULT_PREFS, LEADING, SIZE, WIDTH, clampTo, parse, serialize } from "
 
 describe("prefs", () => {
   it("roundTripsAndDegradesPerField", () => {
-    const prefs = { size: 21, leading: 1.85, family: "literata", width: 52, scroll: "smooth" };
+    const prefs = { size: 21, leading: 1.85, family: "literata", width: 52, scroll: "smooth", spoken: "underline" };
     const stored = serialize(prefs);
-    expect(stored).toBe("21|1.85|literata|52|smooth");
+    expect(stored).toBe("21|1.85|literata|52|smooth|underline");
     expect(parse(stored)).toEqual(prefs);
 
     // One bad token degrades ONLY that field.
@@ -20,6 +20,9 @@ describe("prefs", () => {
     expect(mixed.width).toBe(52);
     expect(mixed.scroll).toBe("smooth");
     expect(parse("21|1.85|literata|52|banana").scroll).toBe("instant");
+    expect(parse("21|1.85|literata|52|smooth|banana")).toMatchObject({ scroll: "smooth", spoken: "highlight" });
+    // Saved before Spoken text existed: five choices kept, the sixth at its default.
+    expect(parse("21|1.85|literata|52|smooth")).toMatchObject({ width: 52, scroll: "smooth", spoken: "highlight" });
     expect(parse("21|1.85|comic-sans|52|smooth").family).toBe("noto-sans");
     expect(parse("21|1.85|literata|wider|smooth").width).toBe(WIDTH.fallback);
   });
@@ -32,6 +35,7 @@ describe("prefs", () => {
       family: "jetbrains-mono",
       width: 60,
       scroll: "instant",
+      spoken: "highlight",
     });
   });
 

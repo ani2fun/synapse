@@ -89,7 +89,7 @@ test("settings switch the theme, the type, the leading and the width, and the he
   await page.locator(".reader-settings__opt", { hasText: "Dark" }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await expect(page.locator("[data-theme-toggle]")).toHaveAttribute("aria-pressed", "true");
-  await page.locator(".reader-settings__opt", { hasText: "Light" }).click();
+  await page.locator(".reader-settings__opt", { hasText: /^Light$/ }).click();
   await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
   await expect(page.locator("[data-theme-toggle]")).toHaveAttribute("aria-pressed", "false");
 

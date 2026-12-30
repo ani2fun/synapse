@@ -1,5 +1,6 @@
-// Reading-preferences tokens — the pure half. Five independent choices: three numbers behind
-// sliders (font size, line height, column width) and two allow-lists (family, scrolling).
+// Reading-preferences tokens — the pure half. Six independent choices: three numbers behind
+// sliders (font size, line height, column width) and three allow-lists (family, scrolling, how the
+// words being read aloud are marked).
 // Persisted as one `|`-joined string. Unknown or out-of-range values degrade per-field to the
 // default (a bad stored value must never break the reader).
 //
@@ -20,6 +21,8 @@ export interface Prefs {
   width: number;
   /** Whether an in-page jump (an outline row, a `#` link, scroll-to-top) animates. */
   scroll: string;
+  /** How the words being read aloud are marked on the page. */
+  spoken: string;
 }
 
 /** One slider-backed preference: its bounds, its step, its default, and the named values a reader
@@ -80,6 +83,7 @@ export const DEFAULT_PREFS: Prefs = {
   family: DEFAULT_FONT,
   width: WIDTH.fallback,
   scroll: "instant",
+  spoken: "highlight",
 };
 
 export const FAMILIES: [string, string][] = READER_FONTS.map((f) => [f.token, f.label]);
@@ -88,6 +92,12 @@ export const FAMILIES: [string, string][] = READER_FONTS.map((f) => [f.token, f.
 export const SCROLLS: [string, string][] = [
   ["instant", "Instant"],
   ["smooth", "Smooth"],
+];
+
+/** A tint behind the spoken words, or a line under them for a reader the tint distracts. */
+export const SPOKEN: [string, string][] = [
+  ["highlight", "Highlight"],
+  ["underline", "Underline"],
 ];
 
 /** The three generic families a reader could save before the family list existed. */
@@ -123,29 +133,30 @@ function parseNumber(pref: NumericPref, token: string): number {
   return clampTo(pref, Number(token));
 }
 
-/** Parse a stored `size|leading|family|width|scroll` string; anything malformed degrades per
+/** Parse a stored `size|leading|family|width|scroll|spoken` string; anything malformed degrades per
  *  field. */
 export function parse(stored: string | null | undefined): Prefs {
   if (stored === null || stored === undefined) return DEFAULT_PREFS;
   const parts = stored.split("|");
-  // A 4-part `size|leading|family|width` string is what a reader saved before Scrolling existed:
-  // it keeps its four choices and takes the default scroll.
-  if (parts.length !== 4 && parts.length !== 5) return DEFAULT_PREFS;
-  const [s, l, f, w, sc = DEFAULT_PREFS.scroll] = parts;
+  // A shorter string is what a reader saved before Scrolling (4 parts) or Spoken text (5) existed: it
+  // keeps the choices it has and takes the default for the rest.
+  if (parts.length < 4 || parts.length > 6) return DEFAULT_PREFS;
+  const [s, l, f, w, sc = DEFAULT_PREFS.scroll, sp = DEFAULT_PREFS.spoken] = parts;
   return {
     size: parseNumber(SIZE, s),
     leading: parseNumber(LEADING, l),
     family: canonical(FAMILIES, LEGACY_FAMILIES.get(f) ?? f, DEFAULT_PREFS.family),
     width: parseNumber(WIDTH, w),
     scroll: canonical(SCROLLS, sc, DEFAULT_PREFS.scroll),
+    spoken: canonical(SPOKEN, sp, DEFAULT_PREFS.spoken),
   };
 }
 
 export function serialize(prefs: Prefs): string {
-  return `${prefs.size}|${prefs.leading}|${prefs.family}|${prefs.width}|${prefs.scroll}`;
+  return `${prefs.size}|${prefs.leading}|${prefs.family}|${prefs.width}|${prefs.scroll}|${prefs.spoken}`;
 }
 
-/** Reflect the five choices onto `<html>` — the stylesheet reads these (`reader.css`'s
+/** Reflect the six choices onto `<html>` — the stylesheet reads these (`reader.css`'s
  *  `html[data-reader-size] .synapse-prose`, etc). Size, leading, width and family travel as
  *  custom properties (`--reader-*`) because their values are open-ended; the `data-reader-*`
  *  attributes stay too, since `practice.css` outranks the size rule by matching the attribute's
@@ -162,4 +173,5 @@ export function applyToHtml(prefs: Prefs, root: HTMLElement = document.documentE
   root.setAttribute("data-reader-width", String(prefs.width));
   root.style.setProperty("--reader-width", `${prefs.width}rem`);
   root.setAttribute("data-reader-scroll", prefs.scroll);
+  root.setAttribute("data-reader-spoken", prefs.spoken);
 }

@@ -103,6 +103,20 @@
   color: inherit;
 }
 
+/* Themes & Settings → Spoken text: a line under the words instead of a tint behind them. A transcript
+   marks single words with a deeper tint of its own (transcript.css), so it is named here too. */
+html[data-reader-spoken="underline"] ::highlight(listen-now),
+html[data-reader-spoken="underline"] .audio-transcript *::highlight(listen-now) {
+  background-color: transparent;
+  text-decoration: underline 0.16em hsl(var(--primary));
+}
+html[data-reader-spoken="underline"] .listen-now-block {
+  background: none;
+  box-shadow: none;
+  text-decoration: underline 0.1em hsl(var(--primary));
+  text-underline-offset: 0.25em;
+}
+
 /* Where Custom Highlights are missing, the block being spoken is marked instead. */
 .listen-now-block {
   border-radius: var(--radius-sm);
