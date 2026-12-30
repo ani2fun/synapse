@@ -11,6 +11,13 @@ The first paragraph has *six* words.
 
 - One item, five words long.
 
+  <details>
+  <summary>A fold in the item</summary>
+
+  Also hidden.
+
+  </details>
+
 ```text
 code is never a line
 ```
