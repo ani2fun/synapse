@@ -104,6 +104,9 @@ export const AUTH_REFRESH_KEY = "auth-refresh-token";
 export const AUTH_ACCESS_KEY = "auth-access-token";
 /** `"dark" | "light"` — read pre-paint by `Base.astro`'s inline bootstrap script too. */
 export const THEME_KEY = "theme";
+/** `"normal" | "ring"` — the mouse pointer's style, site-wide (`lib/pointer`). A preference of the
+ *  device, like the theme. */
+export const POINTER_KEY = "pointer";
 /** The listen bar's voice — one of the server's voice ids. A preference of the device, like the
  *  theme, so "erase my data" leaves it. */
 export const LISTEN_VOICE_KEY = "listen-voice";

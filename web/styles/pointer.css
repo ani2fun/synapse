@@ -1,0 +1,31 @@
+/* The ring pointer (islands/pointer.ts), for a reader who chose it in Themes & Settings.
+
+   Every colour here is a DIFFERENCE against the page, not a colour of its own: mid-grey reads as grey
+   on white and on black alike, and near-white inverts whatever it covers. That is what lets one set of
+   values serve both themes, and keeps a button's label legible under the filled ring.
+
+   The blend belongs to the outermost element. A transform makes a stacking context, so a blended child
+   inside it would mix with that empty layer instead of with the page. */
+.ring-pointer { position: fixed; top: 0; left: 0; z-index: 1000; pointer-events: none;
+                mix-blend-mode: difference; will-change: transform; }
+.ring-pointer[hidden] { display: none; }
+
+/* Both are centred on the outer element's corner, which is the pointer's hot spot. */
+.ring-pointer__ring, .ring-pointer__dot { position: absolute; border-radius: 50%;
+                                          transform: translate(-50%, -50%); }
+.ring-pointer__ring { width: 38px; height: 38px; border: 1.5px solid rgb(136 136 136);
+                      background: rgb(222 222 222 / 0);
+                      transition: transform 160ms ease-out, background-color 160ms ease-out,
+                                  border-color 160ms ease-out; }
+.ring-pointer__dot { width: 4.5px; height: 4.5px; background: rgb(255 255 255); }
+.ring-pointer--over .ring-pointer__ring { transform: translate(-50%, -50%) scale(1.68);
+                                          background: rgb(222 222 222); border-color: rgb(205 205 205); }
+
+/* `!important` because every control names its own cursor. A disabled control is left out: some
+   browsers send it no mouse events, so the ring could not follow the mouse across it. */
+html[data-ring-pointer="on"],
+html[data-ring-pointer="on"] :not(:disabled, :disabled *) { cursor: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-pointer__ring { transition: none; }
+}

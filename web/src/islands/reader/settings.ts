@@ -1,10 +1,10 @@
 import * as log from "../../lib/log";
-// The reader menu's "Themes & Settings" view: the light/dark theme plus the six reading
-// preferences — the type family as a grid of faces, size / leading / width as sliders, scrolling and
-// the mark on spoken text as segmented controls. The pure parse/serialize/applyToHtml half of the preferences lives in
-// `lib/catalog/prefs.ts`, the family table in `lib/catalog/fonts.ts` and the theme in
-// `lib/theme.ts`; this file is only the editing UI, built when the view opens and torn down when
-// it closes.
+// The reader menu's "Themes & Settings" view: the light/dark theme and the mouse pointer, which cover
+// the whole site, then the six reading preferences — the type family as a grid of faces, size /
+// leading / width as sliders, scrolling and the mark on spoken text as segmented controls. The pure
+// parse/serialize/applyToHtml half of the preferences lives in `lib/catalog/prefs.ts`, the family
+// table in `lib/catalog/fonts.ts`, the theme in `lib/theme.ts` and the pointer in `lib/pointer.ts`;
+// this file is only the editing UI, built when the view opens and torn down when it closes.
 
 import * as storage from "../../lib/storage";
 import { ensurePreviewFonts, fontStack } from "../../lib/catalog/fonts";
@@ -23,6 +23,7 @@ import {
   type NumericPref,
   type Prefs,
 } from "../../lib/catalog/prefs";
+import { POINTERS, canDrawPointer, currentPointer, parsePointer, setPointer } from "../../lib/pointer";
 import { isDark, setTheme } from "../../lib/theme";
 import { THEME_CHANGED } from "../workbench/contracts";
 import { icon } from "./headings";
@@ -231,6 +232,17 @@ export function buildSettings(onBack: () => void): SettingsView {
   groups.push(theme);
   el.append(theme.group);
 
+  // A phone has no pointer to style, so it is not offered the choice.
+  if (canDrawPointer()) {
+    const pointer = segmented("Pointer", POINTERS, currentPointer, (token) => {
+      setPointer(parsePointer(token));
+      refreshAll();
+      log.debug(`reader menu: pointer → ${token}`);
+    });
+    groups.push(pointer);
+    el.append(pointer.group);
+  }
+
   // The face, then how big it is: one group, so the two read as a pair.
   ensurePreviewFonts();
   const family = segmented(
@@ -294,6 +306,7 @@ export function buildSettings(onBack: () => void): SettingsView {
   reset.type = "button";
   reset.textContent = "Reset to defaults";
   reset.addEventListener("click", () => {
+    setPointer("normal");
     commit(DEFAULT_PREFS);
     log.info("reader menu: prefs reset to defaults");
   });

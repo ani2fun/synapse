@@ -227,3 +227,76 @@ test("the scrubber re-measures its sections when a setting reflows the page", as
     .poll(() => ticks.evaluateAll((els) => els.map((el) => (el as HTMLElement).style.top)))
     .not.toEqual(before);
 });
+
+test.describe("the Pointer setting", () => {
+  const ring = (page: import("@playwright/test").Page) => page.locator(".ring-pointer");
+  const cursorOf = (target: import("@playwright/test").Locator): Promise<string> =>
+    target.evaluate((el) => getComputedStyle(el).cursor);
+  const openSettings = async (page: import("@playwright/test").Page): Promise<void> => {
+    await openMenu(page);
+    await page.locator(".reader-menu [role=menuitem]", { hasText: "Themes & Settings" }).click();
+  };
+  const option = (page: import("@playwright/test").Page, name: string) =>
+    page.getByRole("group", { name: "Pointer" }).getByRole("button", { name, exact: true });
+
+  test("is the system cursor until Ring is chosen, and Reset brings it back", async ({ page }) => {
+    await openSettings(page);
+    await expect(option(page, "Normal")).toHaveAttribute("aria-pressed", "true");
+    await expect(ring(page)).toHaveCount(0);
+
+    await option(page, "Ring").click();
+    await expect(option(page, "Ring")).toHaveAttribute("aria-pressed", "true");
+    await option(page, "Normal").hover();
+    await expect(ring(page)).toBeAttached();
+    await expect(ring(page)).toHaveClass(/ring-pointer--over/);
+    expect(await cursorOf(option(page, "Normal"))).toBe("none");
+
+    await page.locator(".reader-settings__reset").click();
+    await expect(ring(page)).toHaveCount(0);
+    await expect(option(page, "Normal")).toHaveAttribute("aria-pressed", "true");
+    expect(await cursorOf(option(page, "Normal"))).toBe("pointer");
+  });
+
+  test("the ring follows the mouse, fills over a control, and leaves text fields their I-beam", async ({ page }) => {
+    await openSettings(page);
+    await option(page, "Ring").click();
+
+    // Stored, and drawn on the next page before the menu is ever opened — but not before the mouse
+    // has said where it is, so a page never starts with no pointer at all.
+    await page.reload();
+    const html = page.locator("html");
+    await expect(ring(page)).toBeAttached();
+
+    const title = page.locator("h1").first();
+    await title.hover();
+    await expect(html).toHaveAttribute("data-ring-pointer", "on");
+    await expect(ring(page)).not.toHaveClass(/ring-pointer--over/);
+    expect(await cursorOf(title)).toBe("none");
+    const box = await title.boundingBox();
+    const dot = await page.locator(".ring-pointer__dot").boundingBox();
+    if (!box || !dot) throw new Error("the title or the ring has no box");
+    expect(Math.abs(dot.x + dot.width / 2 - (box.x + box.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(dot.y + dot.height / 2 - (box.y + box.height / 2))).toBeLessThanOrEqual(1);
+
+    const search = page.locator(".header__search");
+    await search.hover();
+    await expect(ring(page)).toHaveClass(/ring-pointer--over/);
+
+    // The ring takes no clicks of its own: the button under it opens the palette.
+    await search.click();
+    const input = page.locator(".cmdk__input");
+    await input.hover();
+    await expect(html).not.toHaveAttribute("data-ring-pointer", "on");
+    await expect(ring(page)).toBeHidden();
+    expect(await cursorOf(input)).toBe("text");
+  });
+
+  test("the ring covers the pages that have no settings of their own", async ({ page }) => {
+    await openSettings(page);
+    await option(page, "Ring").click();
+    await page.goto("/");
+    await page.locator(".header__brand").hover();
+    await expect(page.locator("html")).toHaveAttribute("data-ring-pointer", "on");
+    await expect(ring(page)).toHaveClass(/ring-pointer--over/);
+  });
+});

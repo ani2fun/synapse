@@ -172,3 +172,11 @@ test("a citation survives the scroll that focusing it causes", async ({ page }) 
   await page.mouse.wheel(0, 4000);
   await expect(bubble).toBeHidden();
 });
+
+test("a touch screen is not offered a mouse pointer", async ({ page, request }) => {
+  await page.goto(await firstLessonPath(request));
+  await page.locator(".reader-menu-fab").click();
+  await page.locator(".reader-menu [role=menuitem]", { hasText: "Themes & Settings" }).click();
+  await expect(page.getByRole("group", { name: "Theme" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Pointer" })).toHaveCount(0);
+});
