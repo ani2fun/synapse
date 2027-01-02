@@ -16,6 +16,8 @@ import "../../styles/search.css";
 // import it; Vite dedupes). Every reader.css selector is scoped (`html[data-reader-*]`, `.reader-*`,
 // `.account-chip*`, `.lesson`, `.synapse-prose`), so nothing leaks onto the blog or the dashboard's cards.
 import "../../styles/reader.css";
+// The ring pointer covers every page once a reader has chosen it, so its stylesheet does too.
+import "../../styles/pointer.css";
 import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
 
@@ -98,6 +100,11 @@ const canonical = canonicalPath ? `${siteUrl}${canonicalPath}` : undefined;
          like the palette and auth islands, so the control works on every page. -->
     <script>
       import "../islands/theme";
+    </script>
+    <!-- The ring pointer, for a reader who chose it in Themes & Settings. Global because the choice
+         is: it does nothing but wait for that choice while the pointer is the normal one. -->
+    <script>
+      import "../islands/pointer";
     </script>
   </body>
 </html>

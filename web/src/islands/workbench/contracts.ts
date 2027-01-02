@@ -64,6 +64,10 @@ export interface ThemeChanged {
   dark: boolean;
 }
 
+/** Fired on window after the mouse pointer's style changes in the reader menu's settings. The
+ *  island that draws the ring re-reads the choice on it. No detail. */
+export const POINTER_CHANGED = "synapse:pointer-changed";
+
 /** Fired on window when the reader pins a code language (`lib/execution/pinnedLanguage`).
  *  Every code surface on the page that offers that language switches to it, and every pin
  *  repaints — including the ones on blocks that lack the language, which must stop reading as
